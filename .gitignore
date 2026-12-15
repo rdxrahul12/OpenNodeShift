@@ -1,0 +1,14 @@
+# Local study clones and caches — never push these
+references/rea/
+__pycache__/
+*.pyc
+.env
+.env.*
+!.env.example
+node_modules/
+dist/
+.DS_Store
+Thumbs.db
+*.log
+
+.freebuff/

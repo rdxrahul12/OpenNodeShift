@@ -1,0 +1,134 @@
+# PLAN — Open-source alternative to NodeShift (clean-room, REA method)
+
+Companion to [`../GOAL.md`](../GOAL.md). Research:
+[`../research/01-nodeshift-uae.md`](../research/01-nodeshift-uae.md),
+[`../research/02-reverse-engineer-anything.md`](../research/02-reverse-engineer-anything.md).
+Prompts: [`../prompts/MASTER_PROMPTS.md`](../prompts/MASTER_PROMPTS.md).
+
+Working name: **PROJECT-TBD** (real name + GitHub repo decided later — Phase 0 gate).
+
+---
+
+## 0. Decisions to make first (Phase 0 gate — before any product code)
+
+| Decision | Options | Recommendation | Why |
+|---|---|---|---|
+| Name | TBD | Pick something meaning "private AI gateway" in EN/AR-friendly form; check trademark/domain/GitHub availability | Must not collide with NodeShift or others |
+| Licence | AGPL-3.0 / Apache-2.0 / MIT | **AGPL-3.0** for the platform core | Prevents closed forks of a privacy tool; hosted-modified versions must share source. (Apache-2.0 if we want max enterprise adoption — decide consciously.) |
+| Repo location | New GitHub org/repo (later) | Created only after name+licence | User instruction: repo later |
+| Auth | Keycloak (OIDC+SAML) | Keycloak, deployed by our compose/Helm | One component covers both protocols; battle-tested |
+| Language/stack | Python services + Next.js/TypeScript web *or* all-TypeScript | Python (detection, RAG, meetings) + TypeScript web; Go only if needed for gateway perf | PII/NER/RAG ecosystem is Python; web is TS. Measure before adding languages. |
+| DB / queue / vector | Postgres (+pgvector), Redis, S3-compatible | Start pgvector; split to Qdrant later only if needed | Fewer moving parts for one-server install |
+| Models | Providers: OpenAI, Anthropic, Google, Mistral via API keys; local: Ollama/vLLM endpoints | Adapters behind OpenAI-compatible internal API | Matches NodeShift's BYO model promise; no lock-in |
+| PII detection | Rules+checksums (fast, deterministic) + NER model (names/orgs) | Hybrid, like their described engine: regex/checksum/context + transformer NER (e.g. multilingual) locally | Arabic names/orgs need NER; IDs/IBANs/cards need checksums |
+| Guardrail probes | Guard-model classifier (configurable endpoint) + deterministic fallbacks | Pluggable: keyword/regex probes always; LLM-judge probe optional per workspace | Works air-gapped with local model; audit every decision |
+| Agents runtime | Build minimal scheduler+tool loop; evaluate OpenClaw (OSS) for chat-app agent habits | Build core; borrow patterns, not code, unless licence fits | Governance (approvals/audit) must be ours |
+| Connector sources | MCP servers, OpenAPI import, native SDKs (M365/Google/Slack/Jira/GitHub first) | Generic MCP+OpenAPI first | 3,380 native connectors is not a v1 goal |
+
+## 1. Architecture (target, v1)
+
+```
+                         ┌─────────────────────────────────────────────┐
+ Clients                 │  PROJECT-TBD  (single tenancy per install)  │
+ ─────────               │                                             │
+ Web app (Next.js) ─────►│  API Gateway / BFF ── Auth (OIDC/SAML via   │
+ Mobile/PWA ────────────►│        │            Keycloak, SSO groups→roles)│
+ OpenAI-compat API ─────►│        ├─► Workspace/RBAC service              │
+ Chat bots ─────────────►│        ├─► Model gateway ──► providers        │
+                         │        │        ▲              (BYO keys /    │
+                         │        │        │ anonymised    Ollama/vLLM)  │
+                         │  Pipeline per request (fail-closed):       │
+                         │   1 Detect PII ─ 2 Mask ─ 3 Probe-check ─► │
+                         │   4 Route/Block ─ 5 Model call ─            │
+                         │   6 Output screen (opt) ─ 7 Restore ─ 8 Audit│
+                         │        │                                     │
+                         │  Knowledge/RAG svc   Agent runner (cron/    │
+                         │  (ingest→pgvector)   webhook/event,         │
+                         │                      approvals)             │
+                         │  Meeting svc         Connector svc (MCP/    │
+                         │  (Whisper local)     OpenAPI/native)        │
+                         └────────┬───────────────┬────────────────────┘
+                       Postgres+pgvector   Redis   S3-compatible   Vault* (*OpenBao later; env/secrets mgmt v1)
+```
+
+Rules that shape everything:
+- **One egress path** to model providers through the gateway (kill switch, SSRF guard) — like their design, our code.
+- **Detection before egress, restore after ingress** — placeholders never reach a provider; real values never logged by providers.
+- **Fail-closed default**: detection/probe failure ⇒ stop, audit, tell the user. Fail-open only as an explicit admin setting, visibly flagged.
+- **Audit everything** (590-action parity is *not* a v1 goal; a complete, exportable log of auth, masking, blocks, routes, approvals, agent runs, admin changes *is*).
+- **Permissions trim retrieval**: RAG/connectors must respect source permissions; agent tools see only what the acting user may allow.
+
+## 2. Phases
+
+### Phase 0 — Foundations & REA setup (this folder)
+- [x] GOAL.md, research 01/02, PLAN, MASTER_PROMPTS written.
+- [ ] REA clone complete in `references/rea/`; read its get-started docs.
+- [ ] `npx rea-agents setup` for the chosen agent (Claude Code / Codex / Cursor…), from a trusted folder outside the target; verify MCP tools respond.
+- [ ] Decide name, licence, GitHub org (record here; create repo only when ready).
+- [ ] Licence inventory template (`docs/THIRD_PARTY.md` in the future repo).
+- **Gate:** name+licence decided, REA works, prompts P0 reviewed.
+
+### Phase 1 — SPECs (observe → spec, no product code yet)
+One SPEC per area in `research/specs/`, each with evidence + REA tag + unknowns:
+`anonymization.md`, `guardrails-probes.md`, `model-gateway.md`, `admin-rbac-audit.md`,
+`chat-knowledge.md`, `connectors.md`, `agents.md`, `meetings.md`, `deployment.md`, `api.md`.
+Method: prompts P1–P9 in MASTER_PROMPTS. Public sources only.
+- **Gate:** anonymisation + gateway + guardrails SPECs complete with testable examples.
+
+### Phase 2 — MVP (the firewall + gateway)
+Scope: Docker Compose one-server install; web chat; anonymisation (rules+checksums+NER, EN/AR, lab page);
+model gateway (OpenAI/Anthropic/Google/Ollama adapters, BYO keys, per-workspace allowlist);
+probes (block/reroute); workspaces/roles/Keycloak SSO; audit log + usage/cost + budgets;
+OpenAI-compatible API. Tests from SPEC examples (Emirates ID, IBAN, Arabic names, fail-closed).
+- **Acceptance:** fresh machine → `compose up` → chat with a cloud model sees only placeholders
+  (prove with a local echo/fake provider); kill detection ⇒ request stops; audit shows every step.
+
+### Phase 3 — Knowledge, connectors, agents
+RAG (ingest PDF/DOCX/XLSX/TXT/HTML, citations, permission trimming); projects;
+generic MCP + OpenAPI connectors + first natives (Google Drive/Gmail or M365 mail, Slack,
+GitHub, Jira — pick by licence/effort); approval levels per action; agent runner
+(schedule/webhook/event/manual, approval steps, run history, output checks).
+- **Acceptance:** agent drafts but cannot send without approval; connector write blocked by policy is audited.
+
+### Phase 4 — Meetings, clients, hardening
+Transcription (local Whisper, upload-first; then calendar/bot/extension), summaries/action items;
+chat bots (Telegram/Slack/Teams via API); PWA; Helm chart; air-gapped install (offline images,
+no telemetry, signed config); SBOM generation; security review pass.
+- **Acceptance:** air-gapped compose runs with local model only; SBOM published with release.
+
+### Phase 5 — Later / optional
+Vibe-coding agent (sandboxed PRs), native desktop/mobile, more native connectors,
+Manus import, multi-tenancy SaaS mode, semantic chat search, Deep Research, file/deck generation quality pass.
+
+## 3. Repo layout (when the GitHub repo is created)
+
+```
+/apps/web            Next.js web app (EN/AR RTL)
+/services/gateway    model gateway + OpenAI-compat API
+/services/detect     PII detection (rules + NER), anonymization lab API
+/services/policy     probes/guardrails, approvals
+/services/admin      workspaces, roles, usage, audit export
+/services/knowledge  RAG ingest + retrieval
+/services/agents     triggers, runner, approvals
+/services/connectors MCP/OpenAPI/native connectors
+/services/meetings   transcription + summaries
+/deploy              docker-compose.yml, helm/, air-gapped bundle, SBOM scripts
+/docs                SPECs (from research/specs), admin + integration guides (EN/AR)
+/examples            curl/SDK examples for /v1/chat/completions, MCP config
+/tests               SPEC-derived behavioural tests (per feature)
+```
+
+## 4. Risks & mitigations
+
+| Risk | Mitigation |
+|---|---|
+| Legal: copying vs clean-room | SPEC-from-public-behaviour only; separate spec/impl passes; no assets/copy/code from NodeShift; licence inventory; legal review before public launch |
+| PII leaks via missed entities | Fail-closed; checksums for IDs/IBAN/cards; NER + rules union; lab; tests with GCC IDs (Emirates ID, IBAN, TRN, QID…), Arabic-Indic digits |
+| Arabic NER quality | Multilingual model + custom entity lists; human-labelled test set (EN/AR) before claiming coverage |
+| Guard-model cost/latency air-gapped | Probes work with small local models/embeddings; deterministic layer always on; measure, publish numbers honestly |
+| Scope explosion (3,380 connectors, 240 models) | Generic MCP/OpenAPI + provider-adapter pattern; catalogue = config |
+| Naming/trademark clash | Phase 0 name check (trademark, domain, GitHub) before repo creation |
+
+## 5. Definition of done (per feature)
+SPEC with evidence → clean-room code → SPEC tests pass → audit events emitted →
+EN+AR strings reviewed → docs/example added → licence inventory updated.
