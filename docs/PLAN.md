@@ -77,6 +77,8 @@ One SPEC per area in `research/specs/`, each with evidence + REA tag + unknowns:
 `anonymization.md`, `guardrails-probes.md`, `model-gateway.md`, `admin-rbac-audit.md`,
 `chat-knowledge.md`, `connectors.md`, `agents.md`, `meetings.md`, `deployment.md`, `api.md`.
 Method: prompts P1–P9 in MASTER_PROMPTS. Public sources only.
+- [x] `research/specs/anonymization.md` (P1, 2026-12-16): behaviour facts (AI-RE + REA bundle on the public page) + our design + 27 test cases. Note: public Emirates ID sample fails standard Luhn; spec masks it by format + context.
+- [ ] Next SPEC: `guardrails-probes.md` (P2).
 - **Gate:** anonymisation + gateway + guardrails SPECs complete with testable examples.
 
 ### Phase 2 — MVP (the firewall + gateway)
