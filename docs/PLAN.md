@@ -62,10 +62,14 @@ Rules that shape everything:
 
 ### Phase 0 — Foundations & REA setup (this folder)
 - [x] GOAL.md, research 01/02, PLAN, MASTER_PROMPTS written.
-- [ ] REA clone complete in `references/rea/`; read its get-started docs.
-- [ ] `npx rea-agents setup` for the chosen agent (Claude Code / Codex / Cursor…), from a trusted folder outside the target; verify MCP tools respond.
-- [ ] Decide name, licence, GitHub org (record here; create repo only when ready).
-- [ ] Licence inventory template (`docs/THIRD_PARTY.md` in the future repo).
+- [x] REA clone complete in `references/rea/`; read its get-started docs. (`references/clone-rea.log` ends `EXIT:0`, HEAD `0e8c5d3`.)
+- [x] `npx rea-agents setup` for the chosen agent (Claude Code / Codex / Cursor…), from a trusted folder outside the target; verify MCP tools respond.
+  - Note: REA `7.1.0` needs Node `>=24.22.1` (system has `24.18.0`). Portable Node `24.24.0` + npm cache are in `%USERPROFILE%\.rea-tools\` (not on PATH).
+  - 2026-12-16: applied `setup --client freebuff --yes` from `/tmp/rea-trusted-p0`. Created `~\.agents\mcp.json` (REA MCP server; new file, no backup needed), installed skill to `~\.agents\skills\reverse-engineer-anything` (63 tool refs, 285 tools). `rea doctor --client freebuff --json`: `healthy: true`, registration aligned, skill aligned. Direct MCP stdio probe: initialize OK (`rea 7.1.0`), 285 tools listed. FreeBuff must be restarted to load the server.
+  - Note: the MCP command points into `%USERPROFILE%\.rea-tools\npm-cache\_npx\af752b90495482d7\...`. Do not delete that folder while the registration is in use; if npm changes it, run setup again.
+  - Missing providers (not needed for public website study): Ghidra (not set), IDA (not configured), JADX (not set), Kuna (Linux/macOS/WSL2 only), Hopper (macOS/Linux only).
+- [x] Decide name, licence, GitHub org (record here; create repo only when ready). Name: OpenNodeShift, licence: AGPL-3.0, repo: https://github.com/rdxrahul12/OpenNodeShift.
+- [x] Licence inventory template (`docs/THIRD_PARTY.md` in the future repo).
 - **Gate:** name+licence decided, REA works, prompts P0 reviewed.
 
 ### Phase 1 — SPECs (observe → spec, no product code yet)
