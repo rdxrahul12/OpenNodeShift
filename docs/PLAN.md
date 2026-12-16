@@ -81,7 +81,8 @@ Method: prompts P1–P9 in MASTER_PROMPTS. Public sources only.
 - [x] `research/specs/guardrails-probes.md` (P2, 2026-12-16): behaviour facts (AI-RE + REA bundle/page on `/uae/security` and `/uae/platform` Security area) + our design (probe schema, 5-way decision, approvals, SSO/access, analytics, audit events) + 24 test cases.
 - [x] `research/specs/model-gateway.md` and `research/specs/chat-knowledge.md` (P3, 2026-12-16): behaviour facts (AI-RE + REA bundle/page on `/uae/chat`, `/uae/platform`, `/uae`, `/`, `llms-full.txt`; model-count variance 140+/169/240+ recorded with dates) + our design (provider adapter interface, registry-as-config, per-workspace allowlist, key storage rules, streaming, usage metering, 18 tests; chat data model, Auto mode plan, search/citations/Deep Research, memory, global + semantic search, KB/projects, file generation, 24 tests).
 - [x] `research/specs/admin-rbac-audit.md` (P4, 2026-12-16): behaviour facts (AI-RE + REA bundle/page on `/uae/admin`, `/uae/platform` Admin area, `llms-full.txt`) + our design (workspaces/members, 18-key permission model with 6 built-in roles, usage/spike/budget rules, audit event schema and action catalogue, SIEM formats and delivery, white-label, retention, 22 tests).
-- [ ] Next SPEC: `connectors.md` (P5).
+- [x] `research/specs/connectors.md` (P5, 2026-12-16): behaviour facts (AI-RE + REA bundle/page on `/uae/connectors`, `/uae/platform` Connectors area, `llms-full.txt`) + our design (connector interface and data model, effective approval level, execution pipeline, MCP client rules, OpenAPI-to-tools rules, first 5 native connectors with licence/effort reasons, secret handling, permission-respecting access, audit events, 19 tests).
+- [ ] Next SPEC: `agents.md` (P6).
 - **Gate:** anonymisation + gateway + guardrails SPECs complete with testable examples.
 
 ### Phase 2 — MVP (the firewall + gateway)
