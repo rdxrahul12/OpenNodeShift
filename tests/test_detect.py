@@ -131,6 +131,27 @@ class RuleTests(unittest.TestCase):
         self.assertEqual(res.masked_text, "Email <EMAIL_ADDRESS_1> now.")
         self.assertEqual(res.counts_by_type, {"EMAIL_ADDRESS": 1})
 
+    def test_amount_currency_symbols(self):
+        cases = [
+            ("Pay $12,500.00 now.", "Pay <AMOUNT_1> now."),
+            ("Cost is $100.", "Cost is <AMOUNT_1>."),
+            ("Total US$250 due.", "Total <AMOUNT_1> due."),
+            ("Fee of \u20ac50 applies.", "Fee of <AMOUNT_1> applies."),
+            ("Budget \u00a32000 approved.", "Budget <AMOUNT_1> approved."),
+            ("Price \u00a5500 only.", "Price <AMOUNT_1> only."),
+            ("Charge \u20b9100 today.", "Charge <AMOUNT_1> today."),
+            ("Cost 100 AED total.", "Cost <AMOUNT_1> total."),
+        ]
+        for text, expected in cases:
+            with self.subTest(text=text):
+                _, res = do_mask(text)
+                self.assertEqual(res.masked_text, expected)
+
+    def test_amount_restore_keeps_symbol(self):
+        store, res = do_mask("Pay \u20ac50 now.")
+        out = restore_text(store, "ws", "c1", res.masked_text, res.placeholder_map_version)
+        self.assertEqual(out["restored_text"], "Pay \u20ac50 now.")
+
 
 class ConsistencyAndRestoreTests(unittest.TestCase):
     def test_t15_short_name_reuses_placeholder(self):
@@ -164,6 +185,37 @@ class ConsistencyAndRestoreTests(unittest.TestCase):
         res = mask_text(store, "ws", "c1", "Email Sarah Malik.")
         out = restore_text(store, "ws", "c1", "Dear <person_1>,", res.placeholder_map_version)
         self.assertEqual(out["restored_text"], "Dear Sarah Malik,")
+    
+    def test_literal_placeholder_reused_and_case_sensitive(self):
+        store = MapStore()
+        res = mask_text(store, "ws", "c1", "Use <PERSON_1> and <PERSON_1> and <person_1> here.")
+        # Same literal is reused; a different-case literal gets its own entry.
+        self.assertEqual(res.masked_text, "Use <LITERAL_1> and <LITERAL_1> and <LITERAL_2> here.")
+        out = restore_text(
+            store, "ws", "c1", "A <LITERAL_1> B <LITERAL_2>", res.placeholder_map_version
+        )
+        self.assertEqual(out["restored_text"], "A <PERSON_1> B <person_1>")
+        self.assertNotIn("malformed_placeholder", out["warnings"])
+
+    def test_malformed_placeholder_warnings(self):
+        store = MapStore()
+        res = mask_text(store, "ws", "c1", "Email Sarah Malik.")
+        # Bare placeholder without brackets.
+        out = restore_text(store, "ws", "c1", "Dear PERSON_1, hello.", res.placeholder_map_version)
+        self.assertEqual(out["restored_text"], "Dear PERSON_1, hello.")
+        self.assertIn("malformed_placeholder", out["warnings"])
+        # Spaced brackets are also malformed.
+        out2 = restore_text(store, "ws", "c1", "Dear < PERSON_1 >, hello.", res.placeholder_map_version)
+        self.assertEqual(out2["restored_text"], "Dear < PERSON_1 >, hello.")
+        self.assertIn("malformed_placeholder", out2["warnings"])
+        # A valid placeholder restores with no malformed warning.
+        out3 = restore_text(store, "ws", "c1", "Dear <PERSON_1>, hello.", res.placeholder_map_version)
+        self.assertEqual(out3["restored_text"], "Dear Sarah Malik, hello.")
+        self.assertNotIn("malformed_placeholder", out3["warnings"])
+        # An unrelated token of an unknown type does not trigger the warning.
+        out4 = restore_text(store, "ws", "c1", "Ref FOO_1 here.", res.placeholder_map_version)
+        self.assertEqual(out4["restored_text"], "Ref FOO_1 here.")
+        self.assertNotIn("malformed_placeholder", out4["warnings"])
 
     def test_t26_maps_are_scoped_per_conversation(self):
         store = MapStore()

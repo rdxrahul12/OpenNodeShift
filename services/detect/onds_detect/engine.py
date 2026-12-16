@@ -66,9 +66,9 @@ _API_KEY_RE = re.compile(
     r"|\bsk-[A-Za-z0-9_\-]{10,}\b|\bghp_[A-Za-z0-9]{16,}\b"
 )
 _AMOUNT_RE = re.compile(
-    r"(?i)(?:\b(?:AED|USD|SAR|QAR|KWD|BHD|OMR|EUR|GBP)\s?\d[\d,]*(?:\.\d{1,2})?\b"
-    r"|\$\s?\d[\d,]*(?:\.\d{1,2})?\b"
-    r"|\b\d[\d,]*(?:\.\d{1,2})?\s?(?:AED|USD|SAR|EUR|GBP|درهم|دولار)\b)"
+    r"(?i)(?:\b(?:AED|USD|SAR|QAR|KWD|BHD|OMR|EUR|GBP|JPY|INR|CNY|CHF)\s?\d[\d,]*(?:\.\d{1,2})?\b"
+    r"|(?:US)?[$€£¥₹]\s?-?\d[\d,]*(?:\.\d{1,2})?\b"
+    r"|\b\d[\d,]*(?:\.\d{1,2})?\s?(?:AED|USD|SAR|EUR|GBP|JPY|INR|CNY|CHF|درهم|دولار|ريال|يورو|جنيه)\b)"
 )
 _ORG_RE = re.compile(
     r"\b(?:[A-Z][A-Za-z&\.]+(?:\s+[A-Z][A-Za-z&\.]+){0,2})\s+"
@@ -484,7 +484,11 @@ def entry_value(cmap: ConversationMap, placeholder: str) -> str:
 
 
 def _placeholder_for(cmap: ConversationMap, type_name: str, value: str) -> str:
-    canonical_value = re.sub(r"\s+", " ", value.strip()).lower()
+    if type_name == T_LITERAL:
+        # Literal user text is keyed by its exact characters (case-sensitive).
+        canonical_value = value
+    else:
+        canonical_value = re.sub(r"\s+", " ", value.strip()).lower()
     # Reuse existing alias for names / orgs (short names, possessives).
     if type_name in (T_PERSON, T_ORG):
         alias_key = canonical_value.rstrip("'s")
@@ -492,19 +496,12 @@ def _placeholder_for(cmap: ConversationMap, type_name: str, value: str) -> str:
         if existing:
             return existing
     key = (type_name, canonical_value)
-    if type_name == T_LITERAL:
-        # Literals always get their own LITERAL_n entry keyed by the literal text.
-        pass
     if key in cmap.by_canonical:
         return cmap.by_canonical[key]
     placeholder = cmap.next_placeholder(type_name)
     entry = MapEntry(placeholder=placeholder, type=type_name, value=value, canonical=canonical_value)
     cmap.entries[placeholder] = entry
     cmap.by_canonical[key] = placeholder
-    if type_name == T_LITERAL:
-        # Store the user's literal under the canonical key so it restores exactly.
-        cmap.by_canonical[(type_name, value.lower())] = placeholder
-        return placeholder
     if type_name in (T_PERSON, T_ORG):
         cmap.add_alias(placeholder, canonical_value)
         for tok in canonical_value.split():
@@ -546,8 +543,13 @@ def restore_text(
         return entry.value
 
     restored = PLACEHOLDER_RE.sub(repl, text)
-    # Detect broken placeholders like "PERSON_1" without brackets; do not restore.
-    if re.search(r"(?<![<\w])[A-Z][A-Z0-9_]*_[1-9][0-9]*(?!>|\w)", restored):
-        if any(k.split("<")[1].split(">")[0] in restored for k in cmap.entries if "<" in k):
+    # Warn when a known placeholder type appears with broken brackets, for
+    # example "PERSON_1" or "< PERSON_1 >". Do not restore those.
+    known_types = sorted({e.type for e in cmap.entries.values()}, key=len, reverse=True)
+    if known_types:
+        broken = re.compile(
+            r"(?<!<)\b(?:" + "|".join(re.escape(t) for t in known_types) + r")_[1-9][0-9]*\b(?!>)"
+        )
+        if broken.search(restored):
             warnings.append("malformed_placeholder")
     return {"restored_text": restored, "restored": restored_items, "warnings": warnings}
