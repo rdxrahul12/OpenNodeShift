@@ -80,7 +80,8 @@ Method: prompts P1–P9 in MASTER_PROMPTS. Public sources only.
 - [x] `research/specs/anonymization.md` (P1, 2026-12-16): behaviour facts (AI-RE + REA bundle on the public page) + our design + 27 test cases. Note: public Emirates ID sample fails standard Luhn; spec masks it by format + context.
 - [x] `research/specs/guardrails-probes.md` (P2, 2026-12-16): behaviour facts (AI-RE + REA bundle/page on `/uae/security` and `/uae/platform` Security area) + our design (probe schema, 5-way decision, approvals, SSO/access, analytics, audit events) + 24 test cases.
 - [x] `research/specs/model-gateway.md` and `research/specs/chat-knowledge.md` (P3, 2026-12-16): behaviour facts (AI-RE + REA bundle/page on `/uae/chat`, `/uae/platform`, `/uae`, `/`, `llms-full.txt`; model-count variance 140+/169/240+ recorded with dates) + our design (provider adapter interface, registry-as-config, per-workspace allowlist, key storage rules, streaming, usage metering, 18 tests; chat data model, Auto mode plan, search/citations/Deep Research, memory, global + semantic search, KB/projects, file generation, 24 tests).
-- [ ] Next SPEC: `admin-rbac-audit.md` (P4).
+- [x] `research/specs/admin-rbac-audit.md` (P4, 2026-12-16): behaviour facts (AI-RE + REA bundle/page on `/uae/admin`, `/uae/platform` Admin area, `llms-full.txt`) + our design (workspaces/members, 18-key permission model with 6 built-in roles, usage/spike/budget rules, audit event schema and action catalogue, SIEM formats and delivery, white-label, retention, 22 tests).
+- [ ] Next SPEC: `connectors.md` (P5).
 - **Gate:** anonymisation + gateway + guardrails SPECs complete with testable examples.
 
 ### Phase 2 — MVP (the firewall + gateway)
