@@ -36,6 +36,8 @@ class GatewayConfig:
     detect: DetectClient | None = None
     provider: Provider | None = None
     audit: AuditLog | None = None
+    usage: Any = None
+    database_url: str | None = None
     workspace_id: str = "default"
     models_owned_by: str = "opennodeshift"
     echo_model: str = "opend-echo"
@@ -491,7 +493,7 @@ class GatewayHandler(BaseHTTPRequestHandler):
                token_usage: dict | None = None, masked_sha: str | None = None,
                entity_total: int | None = None, warnings: list[str] | None = None,
                guardrail: dict[str, Any] | None = None) -> None:
-        if not cfg.audit:
+        if not cfg.audit and not cfg.usage:
             return
         row = {
             "request_id": request_id,
@@ -521,7 +523,14 @@ class GatewayHandler(BaseHTTPRequestHandler):
             row["screen_stage"] = guardrail.get("stage")
             row["screen_skipped"] = bool(guardrail.get("screen_skipped"))
             row["guardrail_event"] = guardrail.get("event")
-        cfg.audit.write(row)
+        if cfg.usage:
+            try:
+                cfg.usage.write(row)
+            except Exception as exc:  # pragma: no cover - best effort
+                import sys
+                sys.stderr.write(f"[usage] write failed: {exc}\n")
+        if cfg.audit:
+            cfg.audit.write(row)
 
 
 def make_server(cfg: GatewayConfig, host: str = "127.0.0.1", port: int = 8080) -> ThreadingHTTPServer:

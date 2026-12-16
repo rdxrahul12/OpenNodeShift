@@ -4,13 +4,33 @@
 # meetings) are not built yet. See docs/PLAN.md.
 
 services:
+  postgres:
+    image: postgres:16@sha256:a58e0deb74f7f4e9241cabc21dc18b9ba9d1e6d311fe099edbfd52fc8692c811
+    environment:
+      POSTGRES_USER: onds
+      POSTGRES_PASSWORD: "${ONDS_POSTGRES_PASSWORD:-ondspass}"
+      POSTGRES_DB: ondsshift
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    networks: [internal]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U onds -d ondsshift"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
   detect:
     build:
       context: ../..
       dockerfile: deploy/compose/Dockerfile.detect
+    depends_on:
+      postgres:
+        condition: service_healthy
     environment:
       ONDS_DETECT_HOST: "0.0.0.0"
       ONDS_DETECT_PORT: "8010"
+      ONDS_DATABASE_URL: "postgresql://onds:${ONDS_POSTGRES_PASSWORD:-ondspass}@postgres:5432/ondsshift"
     networks: [internal]
     read_only: true
     tmpfs: ["/tmp"]
@@ -51,6 +71,8 @@ services:
         condition: service_healthy
       guardrails:
         condition: service_healthy
+      postgres:
+        condition: service_healthy
     environment:
       ONDS_GATEWAY_HOST: "0.0.0.0"
       ONDS_GATEWAY_PORT: "8080"
@@ -62,6 +84,7 @@ services:
       ONDS_UPSTREAM_URL: "${ONDS_UPSTREAM_URL:-}"
       ONDS_UPSTREAM_KEY: "${ONDS_UPSTREAM_KEY:-}"
       ONDS_UPSTREAM_MODEL: "${ONDS_UPSTREAM_MODEL:-}"
+      ONDS_DATABASE_URL: "postgresql://onds:${ONDS_POSTGRES_PASSWORD:-ondspass}@postgres:5432/ondsshift"
     ports:
       - "127.0.0.1:${ONDS_GATEWAY_PORT:-8080}:8080"
     volumes:
@@ -86,3 +109,4 @@ networks:
 
 volumes:
   audit_data:
+  postgres_data:

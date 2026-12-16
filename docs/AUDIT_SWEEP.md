@@ -17,7 +17,7 @@ on 2026-12-15/16; no link was re-checked after that date).
 | Chat knowledge — web search, memory, projects, KB/RAG, files | done (`chat-knowledge.md`) | missing | missing | Phase 2/3 after web chat exists |
 | **Guardrails / probes** — plain-language policy, block/reroute, approvals | done (`guardrails-probes.md`) | missing | missing | Highest-value next MVP gap; deterministic keyword/regex probes first, then guard-model option |
 | Approval levels, SSO, Security Analytics | done | missing | missing | After probes; Keycloak later |
-| **Admin / RBAC / audit** — workspaces, roles, usage, budgets, audit export, SIEM | done (`admin-rbac-audit.md`) | audit row only (JSONL file); no admin API/UI | partial (audit no-PII assertions) | Add Postgres schema, auth/roles, audit query+export; keep 18-key model |
+| **Admin / RBAC / audit** — workspaces, roles, usage, budgets, audit export, SIEM | done (`admin-rbac-audit.md`) | audit row + Postgres persistence (JSONL + `onds_audit_events`, `onds_usage_metering`, `onds_detection_maps`) | partial (audit no-PII assertions) | Add auth/roles, audit query+export; keep 18-key model |
 | **Connectors + MCP / OpenAPI** | done (`connectors.md`) | missing | missing | Phase 3 |
 | **Agents / triggers / approvals** | done (`agents.md`) | missing | missing | Phase 3 |
 | **Meetings / transcription** | done (`meetings.md`) | missing | missing | Phase 4 (upload-first local Whisper) |

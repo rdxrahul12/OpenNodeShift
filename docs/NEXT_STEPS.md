@@ -8,7 +8,8 @@ Companion to [`PLAN.md`](PLAN.md), [`GROWTH_PLAYBOOK.md`](GROWTH_PLAYBOOK.md) an
    Done 2026-12-16 (commit `952f478`).
 2. [x] **Build the MVP core (P10)** — detection (rules + checksums, EN/AR), gateway with
    masking in front and restore behind, audit row per request, OpenAI-compatible endpoint.
-   Done 2026-12-16: 33 tests pass; NER model not built yet (heuristic names stand in).
+   Done 2026-12-16: tests pass; NER model not built yet (heuristic names stand in).
+   Postgres persistence for detection maps, audit rows and usage added.
 3. [x] **One-command install and quickstart** — Docker Compose file, install script and
    Python quickstart added; Python start path tested; Docker build and compose stack
    verified on a clean host; base image digest pinned (python:3.12-slim@sha256:5b5fe805...).

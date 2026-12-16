@@ -211,6 +211,142 @@ class MapStore:
     def ephemeral(self) -> ConversationMap:
         return ConversationMap()
 
+    def save(self, workspace_id: str, conversation_id: str, cmap: ConversationMap) -> None:
+        """Persist a conversation map. The base store keeps it in memory."""
+        key = (workspace_id, conversation_id)
+        with self._lock:
+            self._maps[key] = cmap
+
+
+def _map_to_dict(cmap: ConversationMap) -> dict[str, Any]:
+    return {
+        "version": cmap.version,
+        "counters": dict(cmap.counters),
+        "entries": {
+            ph: {
+                "placeholder": e.placeholder,
+                "type": e.type,
+                "value": e.value,
+                "canonical": e.canonical,
+                "aliases": list(e.aliases),
+            }
+            for ph, e in cmap.entries.items()
+        },
+        "by_canonical": [
+            {"type": t, "canonical": c, "placeholder": ph}
+            for (t, c), ph in cmap.by_canonical.items()
+        ],
+        "alias_index": dict(cmap.alias_index),
+    }
+
+
+def _map_from_dict(data: dict[str, Any]) -> ConversationMap:
+    cmap = ConversationMap()
+    cmap.version = int(data.get("version") or 0)
+    cmap.counters = dict(data.get("counters") or {})
+    for ph, raw in (data.get("entries") or {}).items():
+        cmap.entries[ph] = MapEntry(
+            placeholder=str(raw.get("placeholder") or ph),
+            type=str(raw.get("type") or ""),
+            value=str(raw.get("value") or ""),
+            canonical=str(raw.get("canonical") or ""),
+            aliases=list(raw.get("aliases") or []),
+        )
+    raw_bc = data.get("by_canonical")
+    if isinstance(raw_bc, list):
+        for item in raw_bc:
+            t = item.get("type")
+            c = item.get("canonical")
+            ph = item.get("placeholder")
+            if t is not None and c is not None and ph is not None:
+                cmap.by_canonical[(str(t), str(c))] = str(ph)
+    elif isinstance(raw_bc, dict):
+        for key, ph in raw_bc.items():
+            if "\x00" in key:
+                t, c = key.split("\x00", 1)
+                cmap.by_canonical[(t, c)] = str(ph)
+    cmap.alias_index = dict(data.get("alias_index") or {})
+    return cmap
+
+
+class PostgresMapStore(MapStore):
+    """MapStore backed by Postgres. Falls back to the in-memory cache per process."""
+
+    def __init__(self, database_url: str, table: str = "onds_detection_maps") -> None:
+        super().__init__()
+        self.database_url = database_url
+        self.table = table
+        self._ensure_schema()
+
+    def _connect(self):
+        import psycopg
+
+        return psycopg.connect(self.database_url, autocommit=True)
+
+    def _ensure_schema(self) -> None:
+        with self._connect() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    f"""CREATE TABLE IF NOT EXISTS {self.table} (
+                        workspace_id TEXT NOT NULL,
+                        conversation_id TEXT NOT NULL,
+                        version INTEGER NOT NULL DEFAULT 0,
+                        data JSONB NOT NULL,
+                        updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+                        PRIMARY KEY (workspace_id, conversation_id)
+                    )"""
+                )
+
+    def _load(self, workspace_id: str, conversation_id: str) -> ConversationMap | None:
+        with self._connect() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    f"SELECT data FROM {self.table} WHERE workspace_id = %s AND conversation_id = %s",
+                    (workspace_id, conversation_id),
+                )
+                row = cur.fetchone()
+        if row is None:
+            return None
+        raw = row[0]
+        if isinstance(raw, str):
+            import json
+
+            raw = json.loads(raw)
+        return _map_from_dict(raw or {})
+
+    def get(self, workspace_id: str, conversation_id: str) -> ConversationMap:
+        key = (workspace_id, conversation_id)
+        with self._lock:
+            cached = self._maps.get(key)
+        if cached is not None:
+            return cached
+        cmap = self._load(workspace_id, conversation_id)
+        if cmap is None:
+            cmap = ConversationMap()
+        with self._lock:
+            self._maps[key] = cmap
+        return cmap
+
+    def save(self, workspace_id: str, conversation_id: str, cmap: ConversationMap) -> None:
+        data = _map_to_dict(cmap)
+        import json
+
+        payload = json.dumps(data, ensure_ascii=False)
+        with self._connect() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    f"""INSERT INTO {self.table}
+                        (workspace_id, conversation_id, version, data, updated_at)
+                        VALUES (%s, %s, %s, %s::jsonb, now())
+                        ON CONFLICT (workspace_id, conversation_id) DO UPDATE SET
+                        version = EXCLUDED.version,
+                        data = EXCLUDED.data,
+                        updated_at = now()""",
+                    (workspace_id, conversation_id, cmap.version, payload),
+                )
+        with self._lock:
+            self._maps[(workspace_id, conversation_id)] = cmap
+
 
 @dataclass
 class MaskResult:
@@ -473,6 +609,8 @@ def mask_text(
         counts_by_type=counts,
         latency_ms=round(elapsed, 2),
     )
+    if not ephemeral and store is not None and hasattr(store, "save"):
+        store.save(workspace_id, conversation_id, cmap)
     if ephemeral or store is None:
         result.mapping = {e["placeholder"]: entry_value(cmap, e["placeholder"]) for e in entities}
     return result

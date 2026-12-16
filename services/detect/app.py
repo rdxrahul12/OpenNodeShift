@@ -16,7 +16,21 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from onds_detect.engine import MapStore, mask_text, restore_text  # noqa: E402
 
-STORE = MapStore()
+
+def _make_store():
+    url = (
+        os.environ.get("ONDS_DATABASE_URL")
+        or os.environ.get("ONDS_POSTGRES_URL")
+        or os.environ.get("DATABASE_URL")
+    )
+    if url:
+        from onds_detect.engine import PostgresMapStore
+
+        return PostgresMapStore(url)
+    return MapStore()
+
+
+STORE = _make_store()
 MAX_BODY = 2 * 1024 * 1024
 
 

@@ -9,7 +9,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from onds_gateway.audit import AuditLog  # noqa: E402
+from onds_gateway.audit import AuditLog, UsageMeter  # noqa: E402
 from onds_gateway.detect_client import DetectClient  # noqa: E402
 from onds_gateway.guardrails_client import GuardrailClient  # noqa: E402
 from onds_gateway.providers import EchoProvider, OpenAICompatProvider  # noqa: E402
@@ -18,6 +18,11 @@ from onds_gateway.server import GatewayConfig, make_server  # noqa: E402
 
 def build_config() -> GatewayConfig:
     keys = [k.strip() for k in os.environ.get("ONDS_API_KEYS", "").split(",") if k.strip()]
+    db_url = (
+        os.environ.get("ONDS_DATABASE_URL")
+        or os.environ.get("ONDS_POSTGRES_URL")
+        or os.environ.get("DATABASE_URL")
+    )
     upstream_url = os.environ.get("ONDS_UPSTREAM_URL", "").strip()
     echo_model = os.environ.get("ONDS_ECHO_MODEL", "opend-echo")
     if upstream_url:
@@ -38,7 +43,8 @@ def build_config() -> GatewayConfig:
         allowed_models=models,
         detect=DetectClient(os.environ.get("ONDS_DETECT_URL", "http://127.0.0.1:8010")),
         provider=provider,
-        audit=AuditLog(os.environ.get("ONDS_AUDIT_LOG", "audit.jsonl")),
+        audit=AuditLog(os.environ.get("ONDS_AUDIT_LOG", "audit.jsonl"), database_url=db_url),
+        usage=UsageMeter(db_url) if db_url else None,
         workspace_id=os.environ.get("ONDS_WORKSPACE_ID", "default"),
         echo_model=echo_model,
         guardrails=GuardrailClient(os.environ.get("ONDS_GUARDRAILS_URL", "http://127.0.0.1:8020")),
