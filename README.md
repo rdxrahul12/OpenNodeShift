@@ -57,7 +57,7 @@ Status is honest. **Planned** means designed in [`GOAL.md`](GOAL.md), not built 
 | Feature | Status |
 |---|---|
 | PII anonymization — detect, mask to `<PERSON_1>`, restore in reply, fail-closed | **MVP core, partial**: rules for IDs/IBAN/cards/phones/emails/TRN/keys/IP (EN/AR samples), heuristic names, per-chat map; no NER model yet |
-| Security guardrails — plain-language policy probes, block or reroute | Planned (MVP core) |
+| Security guardrails — plain-language policy probes, block or reroute | Shipped (MVP core) |
 | Multi-model gateway — OpenAI-compatible `/v1/chat/completions` + `/v1/models`; echo provider + one OpenAI-compatible upstream | **MVP core, partial**: non-streaming chat, no `/v1/responses` yet |
 | Admin — workspaces, roles, SSO, usage/cost, budgets, audit log to SIEM | Planned (MVP core) |
 | OpenAI-compatible API (`/v1/chat/completions`, `/v1/responses`) | Planned (MVP core) |
