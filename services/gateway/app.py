@@ -11,6 +11,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from onds_gateway.audit import AuditLog  # noqa: E402
 from onds_gateway.detect_client import DetectClient  # noqa: E402
+from onds_gateway.guardrails_client import GuardrailClient  # noqa: E402
 from onds_gateway.providers import EchoProvider, OpenAICompatProvider  # noqa: E402
 from onds_gateway.server import GatewayConfig, make_server  # noqa: E402
 
@@ -40,6 +41,10 @@ def build_config() -> GatewayConfig:
         audit=AuditLog(os.environ.get("ONDS_AUDIT_LOG", "audit.jsonl")),
         workspace_id=os.environ.get("ONDS_WORKSPACE_ID", "default"),
         echo_model=echo_model,
+        guardrails=GuardrailClient(os.environ.get("ONDS_GUARDRAILS_URL", "http://127.0.0.1:8020")),
+        guard_fail_mode=os.environ.get("ONDS_GUARD_FAIL_MODE", "closed"),
+        outbound_screening=os.environ.get("ONDS_OUTBOUND_SCREENING", "").lower() in ("1", "true", "yes"),
+        route_stickiness=os.environ.get("ONDS_ROUTE_STICKINESS", "1").lower() in ("1", "true", "yes"),
     )
 
 

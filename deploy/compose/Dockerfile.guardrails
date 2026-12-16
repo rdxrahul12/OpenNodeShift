@@ -1,0 +1,10 @@
+# OpenNodeShift — guardrails service image (AGPL-3.0-or-later)
+FROM python:3.12-slim  # TODO: pin by digest in the release bundle
+WORKDIR /app
+COPY services/guardrails /app/services/guardrails
+
+RUN useradd --create-home --uid 10001 onds
+USER onds
+EXPOSE 8020
+ENV ONDS_GUARDRAILS_HOST=0.0.0.0 ONDS_GUARDRAILS_PORT=8020
+CMD ["python", "/app/services/guardrails/app.py"]

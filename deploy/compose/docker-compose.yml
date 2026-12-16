@@ -23,6 +23,25 @@ services:
       retries: 3
     restart: unless-stopped
 
+  guardrails:
+    build:
+      context: ../..
+      dockerfile: deploy/compose/Dockerfile.guardrails
+    environment:
+      ONDS_GUARDRAILS_HOST: "0.0.0.0"
+      ONDS_GUARDRAILS_PORT: "8020"
+    networks: [internal]
+    read_only: true
+    tmpfs: ["/tmp"]
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: ["ALL"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8020/healthz')"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+    restart: unless-stopped
+
   gateway:
     build:
       context: ../..
@@ -30,10 +49,13 @@ services:
     depends_on:
       detect:
         condition: service_healthy
+      guardrails:
+        condition: service_healthy
     environment:
       ONDS_GATEWAY_HOST: "0.0.0.0"
       ONDS_GATEWAY_PORT: "8080"
       ONDS_DETECT_URL: "http://detect:8010"
+      ONDS_GUARDRAILS_URL: "http://guardrails:8020"
       ONDS_API_KEYS: "${ONDS_API_KEYS:?set ONDS_API_KEYS in .env}"
       ONDS_MODELS: "${ONDS_MODELS:-auto,opend-echo}"
       ONDS_AUDIT_LOG: "/data/audit.jsonl"

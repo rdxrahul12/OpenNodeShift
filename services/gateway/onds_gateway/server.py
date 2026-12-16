@@ -22,6 +22,7 @@ from typing import Any
 
 from .audit import AuditLog, key_id, masked_hash
 from .detect_client import DetectClient, DetectError
+from .guardrails_client import GuardrailClient, GuardrailError
 from .providers import Provider, ProviderError
 
 MAX_BODY = 1024 * 1024
@@ -39,6 +40,11 @@ class GatewayConfig:
     models_owned_by: str = "opennodeshift"
     echo_model: str = "opend-echo"
     type_options: dict[str, Any] = field(default_factory=dict)
+    guardrails: GuardrailClient | None = None
+    guard_fail_mode: str = "closed"
+    outbound_screening: bool = False
+    route_stickiness: bool = True
+    conversation_routes: dict[str, str] = field(default_factory=dict)
 
 
 def _error_body(code: str, message: str, err_type: str = "invalid_request_error",
@@ -178,6 +184,10 @@ class GatewayHandler(BaseHTTPRequestHandler):
             or self.headers.get("X-ONDS-Conversation-Id")
             or "default"
         )[:128]
+        effective_model = model
+        sticky_model = cfg.conversation_routes.get(conversation_id)
+        if sticky_model and sticky_model in cfg.allowed_models:
+            effective_model = sticky_model
         if cfg.detect is None:
             self._audit(cfg, request_id, actor, conversation_id, model, None, 503, "failed", "detection_unavailable", started, {})
             self._send_json(503, _error_body("detection_unavailable", "Anonymisation is not available. The request was stopped.", "server_error"), base_headers)
@@ -250,6 +260,106 @@ class GatewayHandler(BaseHTTPRequestHandler):
             self._send_json(503, _error_body("detection_unavailable", "Anonymisation is not available. The request was stopped.", "server_error"), base_headers)
             return
 
+        # 1.5) Screen masked input with guardrail probes (allow/block/reroute).
+        guardrail_result: dict[str, Any] | None = None
+        guardrail_event: str | None = None
+        screen_skipped = False
+        route_to_model: str | None = None
+        sanitized_override = False
+        if cfg.guardrails is not None:
+            trigger = str(self.headers.get("X-ONDS-Trigger") or body.get("trigger") or "user")
+            project_id = str(body.get("project_id") or "*")
+            user_id = actor
+            screen_text = " ".join(masked_texts)
+            payload = {
+                "workspace_id": cfg.workspace_id,
+                "conversation_id": conversation_id,
+                "request_id": request_id,
+                "user_id": user_id,
+                "stage": "inbound_prompt",
+                "trigger": trigger,
+                "project_id": project_id,
+                "model": effective_model,
+                "text": screen_text,
+                "content_type": "text/plain",
+            }
+            try:
+                gr = cfg.guardrails.screen(payload)
+            except GuardrailError:
+                if cfg.guard_fail_mode == "open":
+                    screen_skipped = True
+                    guardrail_event = "guardrail.failed_open"
+                    gr = {"decision": "allow", "reason_code": "guard_unavailable"}
+                else:
+                    self._audit(cfg, request_id, actor, conversation_id, model, None, 503, "blocked",
+                                "guard_unavailable", started, counts,
+                                token_usage=None, masked_sha=masked_hash("|".join(masked_texts)) if masked_texts else None,
+                                entity_total=entity_total,
+                                guardrail={
+                                    "decision": "block", "category": None,
+                                    "matched_rules": [], "reason_code": "guard_unavailable",
+                                    "route_to_model": None, "stage": "inbound_prompt",
+                                    "screen_skipped": False, "event": "guardrail.failed_closed",
+                                })
+                    self._send_json(503, _error_body("guard_unavailable",
+                                                     "Could not check this request. The request was stopped.", "server_error"),
+                                    base_headers)
+                    return
+            guardrail_result = gr
+            decision = gr.get("decision")
+            if decision == "block":
+                guardrail_event = guardrail_event or "guardrail.blocked"
+                self._audit(cfg, request_id, actor, conversation_id, model, None, 403, "blocked",
+                            str(gr.get("reason_code") or "policy_match"), started, counts,
+                            token_usage=None, masked_sha=masked_hash("|".join(masked_texts)) if masked_texts else None,
+                            entity_total=entity_total,
+                            guardrail={
+                                "decision": "block", "category": gr.get("category"),
+                                "matched_rules": gr.get("matched_rules") or [],
+                                "reason_code": gr.get("reason_code"),
+                                "route_to_model": None, "stage": "inbound_prompt",
+                                "screen_skipped": False, "event": guardrail_event,
+                                "notice": gr.get("notice"),
+                            })
+                self._send_json(403, _error_body("policy_blocked",
+                                                 str(gr.get("notice") or "This request was blocked by policy."),
+                                                 "policy_error"), base_headers)
+                return
+            if decision == "route":
+                candidate = gr.get("route_to_model")
+                if not candidate or candidate == effective_model or candidate not in cfg.allowed_models:
+                    guardrail_event = "guardrail.route_failed"
+                    self._audit(cfg, request_id, actor, conversation_id, model, None, 403, "blocked",
+                                "route_target_unavailable", started, counts,
+                                token_usage=None, masked_sha=masked_hash("|".join(masked_texts)) if masked_texts else None,
+                                entity_total=entity_total,
+                                guardrail={
+                                    "decision": "block", "category": gr.get("category"),
+                                    "matched_rules": gr.get("matched_rules") or [],
+                                    "reason_code": "route_target_unavailable",
+                                    "route_to_model": candidate, "stage": "inbound_prompt",
+                                    "screen_skipped": False, "event": guardrail_event,
+                                })
+                    self._send_json(403, _error_body("policy_blocked", "Route target is not available.", "policy_error"), base_headers)
+                    return
+                route_to_model = candidate
+                effective_model = candidate
+                if cfg.route_stickiness:
+                    cfg.conversation_routes[conversation_id] = candidate
+                guardrail_event = "guardrail.routed"
+            if decision == "sanitize" and isinstance(gr.get("sanitized_text"), str):
+                # Replace the first user message content when possible.
+                if len(masked_messages) == 1 and isinstance(masked_messages[0].get("content"), str):
+                    masked_messages[0]["content"] = gr["sanitized_text"]
+                    masked_texts = [gr["sanitized_text"]]
+                guardrail_event = guardrail_event or "guardrail.sanitized"
+            if decision == "warn":
+                guardrail_event = guardrail_event or "guardrail.warned"
+            if screen_skipped:
+                guardrail_event = guardrail_event or "guardrail.failed_open"
+            if guardrail_event is None:
+                guardrail_event = "guardrail.allowed" if decision in (None, "allow") else None
+
         # 2) Call the provider with masked text ONLY.
         if cfg.provider is None:
             self._audit(cfg, request_id, actor, conversation_id, model, None, 503, "failed",
@@ -262,7 +372,7 @@ class GatewayHandler(BaseHTTPRequestHandler):
             if "tool_choice" in body:
                 params["tool_choice"] = body["tool_choice"]
         try:
-            out = cfg.provider.chat(model, masked_messages, **params)
+            out = cfg.provider.chat(effective_model, masked_messages, **params)
         except ProviderError as exc:
             code = str(exc)
             http_code = 429 if code == "provider_rate_limited" else (504 if code == "provider_timeout" else 502)
@@ -277,16 +387,50 @@ class GatewayHandler(BaseHTTPRequestHandler):
             self._send_json(502, _error_body("provider_unavailable", "The model provider failed.", "server_error"), base_headers)
             return
 
-        # 3) Restore placeholders in the reply.
         content_masked = out.get("content") or ""
+        # 2.5) Optional outbound screening of the masked answer.
+        outbound_blocked = False
+        outbound_notice: str | None = None
+        if cfg.outbound_screening and cfg.guardrails is not None:
+            try:
+                ogr = cfg.guardrails.screen({
+                    "workspace_id": cfg.workspace_id,
+                    "conversation_id": conversation_id,
+                    "request_id": request_id,
+                    "user_id": actor,
+                    "stage": "outbound_answer",
+                    "trigger": str(self.headers.get("X-ONDS-Trigger") or "user"),
+                    "project_id": str(body.get("project_id") or "*"),
+                    "model": effective_model,
+                    "text": content_masked if isinstance(content_masked, str) else "",
+                    "content_type": "text/plain",
+                })
+            except GuardrailError:
+                if cfg.guard_fail_mode == "closed":
+                    outbound_blocked = True
+                    outbound_notice = "Could not check this answer."
+                    guardrail_event = "guardrail.failed_closed"
+                else:
+                    screen_skipped = True
+                    guardrail_event = "guardrail.failed_open"
+                    ogr = {"decision": "allow"}
+            else:
+                if ogr.get("decision") == "block":
+                    outbound_blocked = True
+                    outbound_notice = str(ogr.get("notice") or "This answer was blocked by policy.")
+                    guardrail_event = "guardrail.blocked"
         warnings: list[str] = []
         content = content_masked
-        try:
-            restored = cfg.detect.restore(cfg.workspace_id, conversation_id, content_masked, version)
-            content = restored["restored_text"]
-            warnings = list(restored.get("warnings") or [])
-        except Exception:
-            warnings.append("restore_failed")
+        if outbound_blocked:
+            content = outbound_notice or "This answer was blocked by policy."
+            warnings = []
+        else:
+            try:
+                restored = cfg.detect.restore(cfg.workspace_id, conversation_id, content_masked, version)
+                content = restored["restored_text"]
+                warnings = list(restored.get("warnings") or [])
+            except Exception:
+                warnings.append("restore_failed")
 
         model_used = out.get("model_used") or model
         if model_used == "auto" and cfg.provider.name == "echo":
@@ -307,19 +451,49 @@ class GatewayHandler(BaseHTTPRequestHandler):
         headers = dict(base_headers)
         if warnings:
             headers["X-ONDS-Warnings"] = ",".join(sorted(set(warnings)))
-        self._audit(cfg, request_id, actor, conversation_id, model, model_used, 200, "allowed", None,
+        if route_to_model:
+            headers["X-ONDS-Reroute"] = route_to_model
+        if guardrail_result and guardrail_result.get("decision") == "warn":
+            headers["X-ONDS-Policy-Warning"] = str(guardrail_result.get("notice") or "")
+        if screen_skipped:
+            headers["X-OpenNodeShift-Screen"] = "skipped"
+        if outbound_blocked:
+            headers["X-ONDS-Policy-Blocked"] = "outbound"
+        decision_value = "blocked" if outbound_blocked else ("route" if route_to_model else ("warn" if (guardrail_result and guardrail_result.get("decision") == "warn") else "allowed"))
+        reason_value = None
+        if outbound_blocked:
+            reason_value = "policy_match"
+        elif guardrail_result:
+            reason_value = guardrail_result.get("reason_code")
+        audit_event = guardrail_event
+        if outbound_blocked:
+            audit_event = "guardrail.blocked"
+        if screen_skipped and not outbound_blocked and decision_value == "allowed":
+            audit_event = "guardrail.failed_open"
+        self._audit(cfg, request_id, actor, conversation_id, model, model_used, 200, decision_value, reason_value,
                     started, counts, token_usage=usage, masked_sha=masked_hash("|".join(masked_texts)),
-                    entity_total=entity_total, warnings=sorted(set(warnings)))
+                    entity_total=entity_total, warnings=sorted(set(warnings)),
+                    guardrail={
+                        "decision": "blocked" if outbound_blocked else (guardrail_result.get("decision") if guardrail_result else "allow"),
+                        "category": (guardrail_result or {}).get("category"),
+                        "matched_rules": (guardrail_result or {}).get("matched_rules") or [],
+                        "reason_code": reason_value,
+                        "route_to_model": route_to_model,
+                        "stage": "outbound_answer" if outbound_blocked else "inbound_prompt",
+                        "screen_skipped": screen_skipped,
+                        "event": audit_event,
+                    })
         self._send_json(200, response, headers)
 
     def _audit(self, cfg: GatewayConfig, request_id: str, actor: str, conversation_id: str,
                model_requested: str, model_used: str | None, status: int, decision: str,
                reason_code: str | None, started: float, counts: dict[str, int],
                token_usage: dict | None = None, masked_sha: str | None = None,
-               entity_total: int | None = None, warnings: list[str] | None = None) -> None:
+               entity_total: int | None = None, warnings: list[str] | None = None,
+               guardrail: dict[str, Any] | None = None) -> None:
         if not cfg.audit:
             return
-        cfg.audit.write({
+        row = {
             "request_id": request_id,
             "actor": actor,
             "workspace_id": cfg.workspace_id,
@@ -336,7 +510,18 @@ class GatewayHandler(BaseHTTPRequestHandler):
             "usage": token_usage or {},
             "masked_request_sha256": masked_sha,
             "warnings": warnings or [],
-        })
+        }
+        if guardrail:
+            row["guardrail"] = guardrail
+            row["guardrail_decision"] = guardrail.get("decision")
+            row["guardrail_category"] = guardrail.get("category")
+            row["matched_rules"] = guardrail.get("matched_rules") or []
+            row["guardrail_reason_code"] = guardrail.get("reason_code")
+            row["route_to_model"] = guardrail.get("route_to_model")
+            row["screen_stage"] = guardrail.get("stage")
+            row["screen_skipped"] = bool(guardrail.get("screen_skipped"))
+            row["guardrail_event"] = guardrail.get("event")
+        cfg.audit.write(row)
 
 
 def make_server(cfg: GatewayConfig, host: str = "127.0.0.1", port: int = 8080) -> ThreadingHTTPServer:

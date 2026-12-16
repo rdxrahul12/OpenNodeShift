@@ -153,7 +153,7 @@ Read the full plan and research:
 
 - [ ] **Phase 0** — REA tool setup, name/licence final check *(REA set up and verified; manual GitHub UI steps pending)*
 - [ ] **Phase 1** — Feature SPECs from observed public behaviour *(anonymization, guardrails, model gateway + chat, admin/RBAC/audit, connectors + MCP, 10 SPEC documents covering 9 prompt areas done: anonymization, guardrails, models + chat, admin/RBAC/audit, connectors + MCP, agents, meetings, deployment, API; MVP core started)*
-- [~] **Phase 2 (MVP)** — in progress: detection + gateway + audit log + tests + compose file done; next: web chat, guardrails, admin, Postgres, Docker build check
+- [~] **Phase 2 (MVP)** — in progress: detection + gateway + guardrails probes (allow/block/reroute) + audit log + tests + compose file done; next: web chat, admin, Postgres, Docker build check
 - [ ] **Phase 3** — knowledge base, connectors, agents with approvals
 - [ ] **Phase 4** — meetings, clients, Helm/Kubernetes, air-gapped hardening
 - [ ] **Phase 5** — vibe-coding agent, native apps, more connectors
