@@ -7,7 +7,7 @@
 Mask personal data before any AI model sees it. Enforce your AI policy on every prompt.
 Audit everything. Run it anywhere. Integrate it with an OpenAI-compatible API.
 
-English · [العربية (قريباً)](#roadmap) · [Docs](docs/GROWTH_PLAYBOOK.md) · [Goal](GOAL.md)
+English · [العربية](README.ar.md) · [Docs](docs/PLAN.md) · [Goal](GOAL.md)
 
 ![License](https://img.shields.io/github/license/rdxrahul12/OpenNodeShift)
 ![Stars](https://img.shields.io/github/stars/rdxrahul12/OpenNodeShift?style=flat)
@@ -15,9 +15,11 @@ English · [العربية (قريباً)](#roadmap) · [Docs](docs/GROWTH_PLAYB
 
 </div>
 
-> **Status: planning phase.** The design, research, and build prompts are public in this repo.
-> The first working MVP is next. Anything marked **Planned** below is not built yet —
-> we never show a demo or a command that does not work today.
+> **Status: early MVP core.** The detection service, the OpenAI-compatible gateway and the
+> audit log are in `services/` and tested locally (33 tests). Everything else marked
+> **Planned** below is not built yet — we never show a demo or a command that does not work today.
+> The Docker Compose build has not been run in our dev environment yet; the Python
+> start commands in Quickstart are tested.
 
 <!-- DEMO: replace this block with a real 20-40s GIF/video of the MVP the moment it runs.
      Rule: never fake a screenshot. See docs/GROWTH_PLAYBOOK.md Rule 1. -->
@@ -54,18 +56,20 @@ Status is honest. **Planned** means designed in [`GOAL.md`](GOAL.md), not built 
 
 | Feature | Status |
 |---|---|
-| PII anonymization — detect, mask to `<PERSON_1>`, restore in reply, 200+ types, fail-closed | Planned (MVP core) |
+| PII anonymization — detect, mask to `<PERSON_1>`, restore in reply, fail-closed | **MVP core, partial**: rules for IDs/IBAN/cards/phones/emails/TRN/keys/IP (EN/AR samples), heuristic names, per-chat map; no NER model yet |
 | Security guardrails — plain-language policy probes, block or reroute | Planned (MVP core) |
-| Multi-model gateway — Claude, ChatGPT, Gemini, open models, BYO keys/Ollama/vLLM | Planned (MVP core) |
+| Multi-model gateway — OpenAI-compatible `/v1/chat/completions` + `/v1/models`; echo provider + one OpenAI-compatible upstream | **MVP core, partial**: non-streaming chat, no `/v1/responses` yet |
 | Admin — workspaces, roles, SSO, usage/cost, budgets, audit log to SIEM | Planned (MVP core) |
 | OpenAI-compatible API (`/v1/chat/completions`, `/v1/responses`) | Planned (MVP core) |
 | Knowledge base (RAG) with citations | Planned (phase 2) |
 | Connectors (MCP servers, OpenAPI import, native tools) + approval before writes | Planned (phase 2) |
+| Tests from SPEC examples | **MVP core**: 33 tests pass (`python -m unittest discover -s tests`) |
 | Agents on schedule / webhook / event, with human approvals | Planned (phase 2) |
 | Meeting assistant — record, transcribe, summarise, action items | Planned (phase 3) |
 | Deployment — Docker one-server, Kubernetes/Helm, air-gapped, hybrid | Planned (MVP → phase 3) |
 | Web app (EN/AR, full RTL) | Planned (MVP core) |
 | Desktop / mobile apps, chat bots, browser extension | Planned (later) |
+| Audit log — one row per request, counts and hashes only, no raw PII | **MVP core** (JSON lines file) |
 
 Full feature map of the reference product (67 features, public sources):
 [`research/01-nodeshift-uae.md`](research/01-nodeshift-uae.md).
@@ -85,17 +89,59 @@ One egress path to model providers. Detection before egress, restore after ingre
 If detection cannot run, the request **stops** — it is not sent raw. Details:
 [`docs/PLAN.md`](docs/PLAN.md).
 
-## Quickstart
+## Quickstart (MVP core)
 
-> **Not runnable yet.** The MVP is the next milestone (see Roadmap). When it works,
-> this section will hold one copy-paste command, tested on a clean machine:
+What runs today: anonymisation (detect → mask → restore) in front of an
+OpenAI-compatible `/v1/chat/completions` endpoint, plus one audit row per request.
+No external AI key is needed to try it: the default provider is a local `echo`
+provider that returns the masked text so you can see what a model would get.
+
+### Option A — Docker Compose
 
 ```bash
-# Coming with the MVP — tested first, published second. See docs/PLAN.md Phase 2.
-# docker compose up  # (placeholder — do not run yet, there is no compose file)
+cd deploy/compose
+cp .env.example .env        # put your own random key in ONDS_API_KEYS
+./install.sh                # or: docker compose up -d --build
+curl -s http://127.0.0.1:8080/healthz
 ```
 
-Until then, you can read the full plan, research, and step-by-step build prompts:
+### Option B — plain Python (3.12, no third-party packages)
+
+```bash
+# terminal 1: detection service (internal only)
+ONDS_DETECT_PORT=8010 python services/detect/app.py
+
+# terminal 2: gateway
+ONDS_API_KEYS=onds_sk_dev_change_me ONDS_DETECT_URL=http://127.0.0.1:8010 \
+  ONDS_GATEWAY_PORT=8080 python services/gateway/app.py
+```
+
+Try it:
+
+```bash
+curl -s http://127.0.0.1:8080/v1/chat/completions \
+  -H "Authorization: Bearer onds_sk_dev_change_me" \
+  -H "Content-Type: application/json" \
+  -d '{"model":"auto","messages":[{"role":"user","content":"Draft a reply to Sarah Malik (sarah.malik@acme-holdings.com) at Acme Holdings about Emirates ID 784-1988-1234567-1."}]}'
+```
+
+- The provider receives placeholders: `<PERSON_1>`, `<EMAIL_ADDRESS_1>`,
+  `<ORGANIZATION_1>`, `<EMIRATES_ID_1>`.
+- You get the real values restored in the reply.
+- `audit.jsonl` gets counts by type only — no raw values, no request text.
+- If the detection service is down, the gateway returns `503 detection_unavailable`
+  and never calls the provider (fail closed).
+
+Optional: set `ONDS_UPSTREAM_URL`, `ONDS_UPSTREAM_KEY` and `ONDS_UPSTREAM_MODEL`
+to proxy masked messages to any OpenAI-compatible endpoint instead of `echo`.
+
+Run the tests:
+
+```bash
+python -m unittest discover -s tests -v
+```
+
+Read the full plan and research:
 
 - [`GOAL.md`](GOAL.md) — the goal and the clean-room rules
 - [`research/01-nodeshift-uae.md`](research/01-nodeshift-uae.md) — NodeShift research (public sources)
@@ -106,8 +152,8 @@ Until then, you can read the full plan, research, and step-by-step build prompts
 ## Roadmap
 
 - [ ] **Phase 0** — REA tool setup, name/licence final check *(REA set up and verified; manual GitHub UI steps pending)*
-- [ ] **Phase 1** — Feature SPECs from observed public behaviour *(anonymization, guardrails, model gateway + chat, admin/RBAC/audit, connectors + MCP, all 9 SPEC areas done: anonymization, guardrails, models + chat, admin/RBAC/audit, connectors + MCP, agents, meetings, deployment, API; next: MVP build)*
-- [ ] **Phase 2 (MVP)** — anonymization + gateway + guardrails + admin/audit, Docker install
+- [ ] **Phase 1** — Feature SPECs from observed public behaviour *(anonymization, guardrails, model gateway + chat, admin/RBAC/audit, connectors + MCP, 10 SPEC documents covering 9 prompt areas done: anonymization, guardrails, models + chat, admin/RBAC/audit, connectors + MCP, agents, meetings, deployment, API; MVP core started)*
+- [~] **Phase 2 (MVP)** — in progress: detection + gateway + audit log + tests + compose file done; next: web chat, guardrails, admin, Postgres, Docker build check
 - [ ] **Phase 3** — knowledge base, connectors, agents with approvals
 - [ ] **Phase 4** — meetings, clients, Helm/Kubernetes, air-gapped hardening
 - [ ] **Phase 5** — vibe-coding agent, native apps, more connectors

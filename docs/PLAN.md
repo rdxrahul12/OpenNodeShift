@@ -94,8 +94,12 @@ Scope: Docker Compose one-server install; web chat; anonymisation (rules+checksu
 model gateway (OpenAI/Anthropic/Google/Ollama adapters, BYO keys, per-workspace allowlist);
 probes (block/reroute); workspaces/roles/Keycloak SSO; audit log + usage/cost + budgets;
 OpenAI-compatible API. Tests from SPEC examples (Emirates ID, IBAN, Arabic names, fail-closed).
+- [x] P10 MVP core (2026-12-16): detect service (`services/detect`: rules + checksums + heuristic names, EN/AR samples, in-memory placeholder map, restore, fail-closed, lab endpoint); gateway (`services/gateway`: `/v1/models`, `/v1/chat/completions`, auth, echo + OpenAI-compatible provider, masking in front, restore behind); JSONL audit row per request (counts + hashes only); 33 SPEC-derived tests pass; compose files + `install.sh` + quickstart; `README.ar.md`.
+- [ ] Remaining MVP: Docker build check on clean host + image digest pinning; web chat UI (EN/AR); guardrails probes; Postgres persistence (maps, audit, usage); admin/roles; NER model; `/v1/responses` + streaming.
+- Reports: `docs/AUDIT_SWEEP.md` (P11), `docs/LICENCE_BRANDING_GUARD.md` (P12).
 - **Acceptance:** fresh machine → `compose up` → chat with a cloud model sees only placeholders
   (prove with a local echo/fake provider); kill detection ⇒ request stops; audit shows every step.
+  Status: echo provider path and fail-closed path tested in Python; Docker run and cloud provider path not tested yet.
 
 ### Phase 3 — Knowledge, connectors, agents
 RAG (ingest PDF/DOCX/XLSX/TXT/HTML, citations, permission trimming); projects;
