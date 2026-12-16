@@ -27,10 +27,10 @@ Findings:
   standard library only; no third-party Python packages. **OK.**
 - **`docs/THIRD_PARTY.md`**: updated with Python 3.12 (PSF 2.0) and the
   `python:3.12-slim` base image (PSF + Debian). **OK.**
-- **Base image digest** — **action:** `deploy/compose/Dockerfile.detect` and
-  `Dockerfile.gateway` use `FROM python:3.12-slim` with a `TODO` comment.
-  Our own deployment SPEC requires images pinned by digest. Pin the exact
-  digest in the release bundle before tagging.
+- **Base image digest** — done. `deploy/compose/Dockerfile.detect`,
+  `Dockerfile.guardrails` and `Dockerfile.gateway` now use
+  `FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016`.
+  Build and compose stack verified on a clean host.
 - **Planned candidates** (Keycloak, Postgres, Valkey, pgvector, OpenBao,
   faster-whisper, NER model): listed as candidates, not added. Model weight
   licences (NER, diarisation, local chat model) must be verified before
@@ -81,10 +81,10 @@ Findings:
 | Trademark disclaimer in READMEs | present (EN + AR) |
 | Licence headers (AGPL) in source files | present |
 | Third-party inventory up to date | yes for current dependencies |
-| Image digest pinning | **not done — release blocker** |
+| Image digest pinning | done — python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016 |
 | Model/font provenance | nothing bundled yet — N/A |
 | Certification claims | none made |
 | Evidence tags honest | yes, variances recorded |
 
-Fix list before `v0.1.0`: pin Docker image digests; fix the README roadmap
-wording; keep the "not run yet / no NER yet" statements until verified.
+Fix list before `v0.1.0`: web chat UI; NER model; `/v1/responses` + streaming;
+keep the "not run yet / no NER yet" statements until verified.

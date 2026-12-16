@@ -9,8 +9,9 @@ Companion to [`PLAN.md`](PLAN.md), [`GROWTH_PLAYBOOK.md`](GROWTH_PLAYBOOK.md) an
 2. [x] **Build the MVP core (P10)** — detection (rules + checksums, EN/AR), gateway with
    masking in front and restore behind, audit row per request, OpenAI-compatible endpoint.
    Done 2026-12-16: 33 tests pass; NER model not built yet (heuristic names stand in).
-3. [~] **One-command install and quickstart** — Docker Compose file, install script and
-   Python quickstart added; Python start path tested, Docker build not yet run on a clean host.
+3. [x] **One-command install and quickstart** — Docker Compose file, install script and
+   Python quickstart added; Python start path tested; Docker build and compose stack
+   verified on a clean host; base image digest pinned (python:3.12-slim@sha256:5b5fe805...).
 4. [ ] **GitHub UI steps** — description, topics, social preview image, pinned repo,
    private vulnerability reporting. Manual steps in the GitHub web UI.
 5. [ ] **Close open SPEC gaps with public research** — variances are recorded in the SPECs;
