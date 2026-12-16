@@ -106,7 +106,7 @@ Until then, you can read the full plan, research, and step-by-step build prompts
 ## Roadmap
 
 - [ ] **Phase 0** — REA tool setup, name/licence final check *(REA set up and verified; manual GitHub UI steps pending)*
-- [ ] **Phase 1** — Feature SPECs from observed public behaviour *(anonymization, guardrails, model gateway + chat, admin/RBAC/audit, connectors + MCP SPECs done; next: agents)*
+- [ ] **Phase 1** — Feature SPECs from observed public behaviour *(anonymization, guardrails, model gateway + chat, admin/RBAC/audit, connectors + MCP, agents SPECs done; next: meetings)*
 - [ ] **Phase 2 (MVP)** — anonymization + gateway + guardrails + admin/audit, Docker install
 - [ ] **Phase 3** — knowledge base, connectors, agents with approvals
 - [ ] **Phase 4** — meetings, clients, Helm/Kubernetes, air-gapped hardening
