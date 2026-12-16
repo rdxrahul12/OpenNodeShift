@@ -85,7 +85,8 @@ Method: prompts P1–P9 in MASTER_PROMPTS. Public sources only.
 - [x] `research/specs/agents.md` (P6, 2026-12-16): behaviour facts (AI-RE + REA bundle/page on `/uae/agents`, platform Agents & automation area, `llms-full.txt`) + our design (agent versioning, trigger registry, run state machine with interrupted/resume rules, workflow steps and approval queue, output-check contract, sub-agent limits, unattended safety, limits and idempotency, API surface, audit events, failure modes, 21 tests).
 - [x] `research/specs/meetings.md` (P7, 2026-12-16): behaviour facts (AI-RE + REA on `/uae/meetings`, `/uae/platform` Meetings area, `llms-full.txt`) + our design (upload-first local Whisper pipeline, optional diarisation, storage/RBAC/retention, search, jump-to-moment contract, summary + action-item contracts, ingestion modes by phase, audit, 14 tests). Note: P7 prompt's `llms-full` claims (Teams Graph/Zoom webhooks/drop-zone/risk signals/trend dashboards) were not found on 2026-12-16; recorded as unknown.
 - [x] `research/specs/deployment.md` (P8, 2026-12-16): behaviour facts (AI-RE + REA on `/uae/deploy`, `llms-full.txt`) + our design (Compose one-server v1, service list and networks, air-gapped bundle with no-telemetry rule, egress kill switch, TLS/hardening/SBOM, upgrades and rollback, backup/restore, Helm v2, system API, audit events, 12 tests).
-- [ ] Next SPEC: `api.md` (P9).
+- [x] `research/specs/api.md` (P9, 2026-12-16): behaviour facts (AI-RE from platform/chat pages + `llms-full.txt`; `/uae/api` is 404) + our design (OpenAI-compatible `/v1` surface, platform `/api/v1` surface, scopes, errors, rate limits, idempotency, webhook signing, bots, curl examples, 12 tests).
+- [ ] Phase 1 gate check + start Phase 2 MVP (P10).
 - **Gate:** anonymisation + gateway + guardrails SPECs complete with testable examples.
 
 ### Phase 2 — MVP (the firewall + gateway)
