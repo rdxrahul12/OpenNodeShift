@@ -1,11 +1,14 @@
 # OpenNodeShift — gateway (AGPL-3.0-or-later)
 """OpenAI-compatible gateway with masking in front and restore behind.
 
-MVP surface: GET /healthz, GET /v1/models, POST /v1/chat/completions.
-Every request: auth -> mask all input via the detection service -> provider
-call with masked text only -> restore placeholders in the reply -> audit row.
-Any detection failure stops the request (fail closed); the provider is never
-called with raw text.
+Surface: GET /healthz, GET /v1/models, POST /v1/chat/completions,
+POST /v1/responses (+ GET/DELETE stored responses), web chat page,
+admin API (/api/v1/roles, /api/v1/access-matrix, /api/v1/audit, audit exports).
+
+Every request: auth -> mask all input via the detection service -> guardrail
+probes -> provider call with masked text only -> restore placeholders in the
+reply -> audit row. Any detection failure stops the request (fail closed);
+the provider is never called with raw text.
 """
 
 from __future__ import annotations
@@ -53,11 +56,86 @@ class GatewayConfig:
     web_dir: str | None = None
     admin_keys: list[str] = field(default_factory=list)
     audit_exports: dict[str, dict[str, Any]] = field(default_factory=dict)
+    stored_responses: dict[str, dict[str, Any]] = field(default_factory=dict)
 
 
 def _error_body(code: str, message: str, err_type: str = "invalid_request_error",
                 param: str | None = None) -> dict[str, Any]:
     return {"error": {"message": message, "type": err_type, "param": param, "code": code}}
+
+
+class SafeRestorer:
+    """Restore placeholders across stream chunk boundaries.
+
+    Holds back an unfinished '<...' token so a placeholder is never split.
+    """
+
+    def __init__(self) -> None:
+        self.buf = ""
+
+    def feed(self, delta: str) -> str:
+        self.buf += delta
+        last_lt = self.buf.rfind("<")
+        last_gt = self.buf.rfind(">")
+        cut = last_lt if last_lt > last_gt else len(self.buf)
+        if cut <= 0:
+            return ""
+        part, self.buf = self.buf[:cut], self.buf[cut:]
+        return part
+
+    def flush(self) -> str:
+        part, self.buf = self.buf, ""
+        return part
+
+
+def _response_input_to_messages(body: dict[str, Any]) -> list[dict[str, Any]]:
+    """Convert a /v1/responses request into chat-style messages."""
+    messages: list[dict[str, Any]] = []
+    instructions = body.get("instructions")
+    if isinstance(instructions, str) and instructions:
+        messages.append({"role": "system", "content": instructions})
+    raw = body.get("input")
+    if isinstance(raw, str):
+        messages.append({"role": "user", "content": raw})
+        return messages
+    if isinstance(raw, list):
+        for item in raw:
+            if isinstance(item, str):
+                messages.append({"role": "user", "content": item})
+                continue
+            if not isinstance(item, dict):
+                continue
+            role = str(item.get("role") or "user")
+            content = item.get("content", item.get("text", ""))
+            if isinstance(content, list):
+                texts = []
+                for part in content:
+                    if isinstance(part, dict) and isinstance(part.get("text"), str):
+                        texts.append(part["text"])
+                    elif isinstance(part, str):
+                        texts.append(part)
+                content = " ".join(texts)
+            if isinstance(content, str):
+                messages.append({"role": role, "content": content})
+    return messages
+
+
+def _response_tools_to_chat(tools: Any) -> Any:
+    """Accept chat-shaped tools or Responses-shaped function tools."""
+    if not isinstance(tools, list):
+        return None
+    out = []
+    for tool in tools:
+        if not isinstance(tool, dict):
+            continue
+        if tool.get("type") == "function" and isinstance(tool.get("function"), dict):
+            out.append(json.loads(json.dumps(tool)))
+        elif tool.get("type") == "function" and tool.get("name"):
+            fn = {k: tool.get(k) for k in ("name", "description", "parameters") if k in tool}
+            out.append({"type": "function", "function": fn})
+        else:
+            out.append(json.loads(json.dumps(tool)))
+    return out
 
 
 class GatewayHandler(BaseHTTPRequestHandler):
@@ -158,6 +236,9 @@ class GatewayHandler(BaseHTTPRequestHandler):
         if path in ("/api/v1/audit", "/api/v1/roles", "/api/v1/access-matrix"):
             self._handle_admin_get(path)
             return
+        if path.startswith("/v1/responses/"):
+            self._handle_response_get(path)
+            return
         if path == "/healthz":
             detect_ok = self.cfg.detect.health() if self.cfg.detect else False
             self._send_json(200, {
@@ -185,6 +266,41 @@ class GatewayHandler(BaseHTTPRequestHandler):
             self._send_json(200, {"object": "list", "data": data})
             return
 
+        if path.startswith("/v1/models/"):
+            if not self._authenticate():
+                self._send_json(401, _error_body("invalid_api_key", "Missing or invalid API key.", "authentication_error"))
+                return
+            model_id = path[len("/v1/models/"):]
+            if model_id not in self.cfg.allowed_models:
+                self._send_json(404, _error_body("model_not_found", "The model was not found.", "not_found_error", "model"))
+                return
+            self._send_json(200, {
+                "id": model_id,
+                "object": "model",
+                "created": 1767225600,
+                "owned_by": self.cfg.echo_model if model_id in ("auto", self.cfg.echo_model) else self.cfg.models_owned_by,
+            })
+            return
+
+        self._send_json(404, _error_body("not_found", "Not found.", "not_found_error"))
+
+    def do_DELETE(self):
+        path = self.path.split("?")[0]
+        if path.startswith("/v1/responses/"):
+            self._handle_response_delete(path)
+            return
+        if path.startswith("/api/v1/audit/exports/"):
+            request_id = "req_" + secrets.token_hex(8)
+            _, ok = self._admin_guard(request_id)
+            if not ok:
+                return
+            export_id = path[len("/api/v1/audit/exports/"):]
+            if export_id in self.cfg.audit_exports:
+                del self.cfg.audit_exports[export_id]
+                self._send_platform_json(200, {"id": export_id, "object": "audit_export", "deleted": True}, request_id)
+            else:
+                self._admin_error(404, "not_found", "The audit export was not found.", request_id, "not_found_error")
+            return
         self._send_json(404, _error_body("not_found", "Not found.", "not_found_error"))
 
     def do_POST(self):
@@ -192,10 +308,15 @@ class GatewayHandler(BaseHTTPRequestHandler):
         if path == "/api/v1/audit/exports":
             self._handle_audit_export_create()
             return
-        if path != "/v1/chat/completions":
-            self._send_json(404, _error_body("not_found", "Not found.", "not_found_error"))
+        if path == "/v1/chat/completions":
+            self._handle_chat()
             return
-        self._handle_chat()
+        if path == "/v1/responses":
+            self._handle_responses()
+            return
+        self._send_json(404, _error_body("not_found", "Not found.", "not_found_error"))
+
+    # ------------------------------------------------------------------ admin
 
     def _admin_guard(self, request_id: str) -> tuple[str | None, bool]:
         """Return (admin actor, ok). Disabled when no admin keys are configured."""
@@ -352,6 +473,60 @@ class GatewayHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(raw)
 
+    # ------------------------------------------------------- stored responses
+
+    def _handle_response_get(self, path: str) -> None:
+        api_key = self._authenticate()
+        if not api_key:
+            self._send_json(401, _error_body("invalid_api_key", "Missing or invalid API key.", "authentication_error"))
+            return
+        response_id = path[len("/v1/responses/"):]
+        stored = self.cfg.stored_responses.get(response_id)
+        if not stored or stored.get("_actor") != key_id(api_key):
+            self._send_json(404, _error_body("not_found", "The response was not found.", "not_found_error"))
+            return
+        payload = {k: v for k, v in stored.items() if not k.startswith("_")}
+        self._send_json(200, payload)
+
+    def _handle_response_delete(self, path: str) -> None:
+        api_key = self._authenticate()
+        if not api_key:
+            self._send_json(401, _error_body("invalid_api_key", "Missing or invalid API key.", "authentication_error"))
+            return
+        response_id = path[len("/v1/responses/"):]
+        stored = self.cfg.stored_responses.get(response_id)
+        if not stored or stored.get("_actor") != key_id(api_key):
+            self._send_json(404, _error_body("not_found", "The response was not found.", "not_found_error"))
+            return
+        del self.cfg.stored_responses[response_id]
+        self._send_json(200, {"id": response_id, "object": "response", "deleted": True})
+
+    # ------------------------------------------------------------ streaming IO
+
+    def _start_sse(self, headers: dict[str, str]) -> None:
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+        self.send_header("Cache-Control", "no-cache")
+        self.send_header("X-ONDS-Version", VERSION)
+        for k, v in headers.items():
+            self.send_header(k, v)
+        self.end_headers()
+        self.wfile.flush()
+
+    def _sse_data(self, payload: dict, event: str | None = None) -> None:
+        chunk = ""
+        if event:
+            chunk += f"event: {event}\n"
+        chunk += "data: " + json.dumps(payload, ensure_ascii=False) + "\n\n"
+        self.wfile.write(chunk.encode("utf-8"))
+        self.wfile.flush()
+
+    def _sse_done(self) -> None:
+        self.wfile.write(b"data: [DONE]\n\n")
+        self.wfile.flush()
+
+    # ---------------------------------------------------------- chat requests
+
     def _handle_chat(self) -> None:
         started = time.perf_counter()
         request_id = (self.headers.get("X-Request-Id") or "").strip()[:64] or ("req_" + secrets.token_hex(8))
@@ -389,9 +564,7 @@ class GatewayHandler(BaseHTTPRequestHandler):
         if not isinstance(messages, list) or not messages:
             self._send_json(400, _error_body("invalid_request", "messages must be a non-empty list.", param="messages"), base_headers)
             return
-        if body.get("stream") is True:
-            self._send_json(400, _error_body("unsupported_param", "stream is not supported in this build.", param="stream"), base_headers)
-            return
+        stream = body.get("stream") is True
         if body.get("n") not in (None, 1):
             self._send_json(400, _error_body("unsupported_param", "n must be 1 in this version.", param="n"), base_headers)
             return
@@ -401,12 +574,102 @@ class GatewayHandler(BaseHTTPRequestHandler):
             or self.headers.get("X-ONDS-Conversation-Id")
             or "default"
         )[:128]
+        params = {k: body.get(k) for k in ("temperature", "top_p", "max_tokens", "max_completion_tokens", "stop", "response_format") if k in body}
+        if "max_completion_tokens" in params and "max_tokens" not in params:
+            params["max_tokens"] = params.pop("max_completion_tokens")
+        else:
+            params.pop("max_completion_tokens", None)
+        stream_options = body.get("stream_options") if isinstance(body.get("stream_options"), dict) else {}
+        self._run_pipeline(
+            cfg=cfg, request_id=request_id, actor=actor, model=model, messages=messages,
+            tools=body.get("tools") if isinstance(body.get("tools"), list) else None,
+            tool_choice=body.get("tool_choice"), params=params, stream=stream,
+            conversation_id=conversation_id, started=started, path="/v1/chat/completions",
+            shape="chat", base_headers=base_headers,
+            include_usage=bool(stream_options.get("include_usage")),
+            model_body=body,
+        )
+
+    # ------------------------------------------------------ responses requests
+
+    def _handle_responses(self) -> None:
+        started = time.perf_counter()
+        request_id = (self.headers.get("X-Request-Id") or "").strip()[:64] or ("req_" + secrets.token_hex(8))
+        base_headers = {"X-Request-Id": request_id}
+        cfg = self.cfg
+        api_key = self._authenticate()
+        body, err = self._read_json()
+        if err == "payload_too_large":
+            self._send_json(413, _error_body("payload_too_large", "Request body is too large."), base_headers)
+            return
+        if err or not isinstance(body, dict):
+            self._send_json(400, _error_body("invalid_json", "Request body must be a JSON object."), base_headers)
+            return
+        actor = key_id(api_key) if api_key else "anonymous"
+
+        if not api_key:
+            if cfg.audit:
+                cfg.audit.write({
+                    "request_id": request_id, "actor": actor, "workspace_id": cfg.workspace_id,
+                    "path": "/v1/responses", "status": 401, "decision": "denied",
+                    "reason_code": "invalid_api_key",
+                    "latency_ms": round((time.perf_counter() - started) * 1000, 2),
+                })
+            self._send_json(401, _error_body("invalid_api_key", "Missing or invalid API key.", "authentication_error"), base_headers)
+            return
+
+        model = body.get("model")
+        if not isinstance(model, str) or not model:
+            self._send_json(400, _error_body("invalid_request", "model is required.", param="model"), base_headers)
+            return
+        if model not in cfg.allowed_models:
+            self._send_json(404, _error_body("model_not_found", "The model was not found.", "not_found_error", "model"), base_headers)
+            return
+        messages = _response_input_to_messages(body)
+        if not messages:
+            self._send_json(400, _error_body("invalid_request", "input is required.", param="input"), base_headers)
+            return
+        stream = body.get("stream") is True
+        conversation_id = str(
+            body.get("conversation_id") or body.get("previous_response_id")
+            or self.headers.get("X-ONDS-Conversation-Id") or "default"
+        )[:128]
+        params: dict[str, Any] = {}
+        if "max_output_tokens" in body:
+            params["max_tokens"] = body["max_output_tokens"]
+        for k in ("temperature", "top_p"):
+            if k in body:
+                params[k] = body[k]
+        text_cfg = body.get("text")
+        if isinstance(text_cfg, dict) and isinstance(text_cfg.get("format"), dict):
+            fmt = text_cfg["format"]
+            if fmt.get("type") == "json_object":
+                params["response_format"] = {"type": "json_object"}
+            elif fmt.get("type") == "json_schema":
+                params["response_format"] = {"type": "json_schema", "json_schema": fmt.get("schema") or {}}
+        self._run_pipeline(
+            cfg=cfg, request_id=request_id, actor=actor, model=model, messages=messages,
+            tools=_response_tools_to_chat(body.get("tools")),
+            tool_choice=body.get("tool_choice"), params=params, stream=stream,
+            conversation_id=conversation_id, started=started, path="/v1/responses",
+            shape="responses", base_headers=base_headers,
+            include_usage=False, model_body=body,
+        )
+
+    # ------------------------------------------------------------ core pipeline
+
+    def _run_pipeline(self, *, cfg: GatewayConfig, request_id: str, actor: str, model: str,
+                      messages: list[dict[str, Any]], tools: list[Any] | None,
+                      tool_choice: Any, params: dict[str, Any], stream: bool,
+                      conversation_id: str, started: float, path: str, shape: str,
+                      base_headers: dict[str, str], include_usage: bool,
+                      model_body: dict[str, Any]) -> None:
         effective_model = model
         sticky_model = cfg.conversation_routes.get(conversation_id)
         if sticky_model and sticky_model in cfg.allowed_models:
             effective_model = sticky_model
         if cfg.detect is None:
-            self._audit(cfg, request_id, actor, conversation_id, model, None, 503, "failed", "detection_unavailable", started, {})
+            self._audit(cfg, request_id, actor, conversation_id, model, None, 503, "failed", "detection_unavailable", started, {}, path=path)
             self._send_json(503, _error_body("detection_unavailable", "Anonymisation is not available. The request was stopped.", "server_error"), base_headers)
             return
 
@@ -455,9 +718,9 @@ class GatewayHandler(BaseHTTPRequestHandler):
                 masked_messages.append(nm)
 
             masked_tools = None
-            if isinstance(body.get("tools"), list):
+            if isinstance(tools, list):
                 masked_tools = []
-                for t in body["tools"]:
+                for t in tools:
                     tcopy = json.loads(json.dumps(t))
                     fn = tcopy.get("function") if isinstance(tcopy, dict) else None
                     if isinstance(fn, dict) and isinstance(fn.get("description"), str) and fn["description"]:
@@ -473,7 +736,7 @@ class GatewayHandler(BaseHTTPRequestHandler):
         except (DetectError, ValueError, KeyError):
             self._audit(cfg, request_id, actor, conversation_id, model, None, 503, "failed",
                         "detection_unavailable", started, counts, token_usage=None,
-                        masked_sha=masked_hash("|".join(masked_texts)) if masked_texts else None)
+                        masked_sha=masked_hash("|".join(masked_texts)) if masked_texts else None, path=path)
             self._send_json(503, _error_body("detection_unavailable", "Anonymisation is not available. The request was stopped.", "server_error"), base_headers)
             return
 
@@ -482,22 +745,19 @@ class GatewayHandler(BaseHTTPRequestHandler):
         guardrail_event: str | None = None
         screen_skipped = False
         route_to_model: str | None = None
-        sanitized_override = False
         if cfg.guardrails is not None:
-            trigger = str(self.headers.get("X-ONDS-Trigger") or body.get("trigger") or "user")
-            project_id = str(body.get("project_id") or "*")
-            user_id = actor
-            screen_text = " ".join(masked_texts)
+            trigger = str(self.headers.get("X-ONDS-Trigger") or model_body.get("trigger") or "user")
+            project_id = str(model_body.get("project_id") or "*")
             payload = {
                 "workspace_id": cfg.workspace_id,
                 "conversation_id": conversation_id,
                 "request_id": request_id,
-                "user_id": user_id,
+                "user_id": actor,
                 "stage": "inbound_prompt",
                 "trigger": trigger,
                 "project_id": project_id,
                 "model": effective_model,
-                "text": screen_text,
+                "text": " ".join(masked_texts),
                 "content_type": "text/plain",
             }
             try:
@@ -517,7 +777,7 @@ class GatewayHandler(BaseHTTPRequestHandler):
                                     "matched_rules": [], "reason_code": "guard_unavailable",
                                     "route_to_model": None, "stage": "inbound_prompt",
                                     "screen_skipped": False, "event": "guardrail.failed_closed",
-                                })
+                                }, path=path)
                     self._send_json(503, _error_body("guard_unavailable",
                                                      "Could not check this request. The request was stopped.", "server_error"),
                                     base_headers)
@@ -537,7 +797,7 @@ class GatewayHandler(BaseHTTPRequestHandler):
                                 "route_to_model": None, "stage": "inbound_prompt",
                                 "screen_skipped": False, "event": guardrail_event,
                                 "notice": gr.get("notice"),
-                            })
+                            }, path=path)
                 self._send_json(403, _error_body("policy_blocked",
                                                  str(gr.get("notice") or "This request was blocked by policy."),
                                                  "policy_error"), base_headers)
@@ -556,7 +816,7 @@ class GatewayHandler(BaseHTTPRequestHandler):
                                     "reason_code": "route_target_unavailable",
                                     "route_to_model": candidate, "stage": "inbound_prompt",
                                     "screen_skipped": False, "event": guardrail_event,
-                                })
+                                }, path=path)
                     self._send_json(403, _error_body("policy_blocked", "Route target is not available.", "policy_error"), base_headers)
                     return
                 route_to_model = candidate
@@ -565,7 +825,6 @@ class GatewayHandler(BaseHTTPRequestHandler):
                     cfg.conversation_routes[conversation_id] = candidate
                 guardrail_event = "guardrail.routed"
             if decision == "sanitize" and isinstance(gr.get("sanitized_text"), str):
-                # Replace the first user message content when possible.
                 if len(masked_messages) == 1 and isinstance(masked_messages[0].get("content"), str):
                     masked_messages[0]["content"] = gr["sanitized_text"]
                     masked_texts = [gr["sanitized_text"]]
@@ -580,32 +839,273 @@ class GatewayHandler(BaseHTTPRequestHandler):
         # 2) Call the provider with masked text ONLY.
         if cfg.provider is None:
             self._audit(cfg, request_id, actor, conversation_id, model, None, 503, "failed",
-                        "provider_unavailable", started, counts)
+                        "provider_unavailable", started, counts, path=path)
             self._send_json(503, _error_body("provider_unavailable", "No model provider is configured.", "server_error"), base_headers)
             return
-        params = {k: body.get(k) for k in ("temperature", "top_p", "max_tokens", "stop", "response_format") if k in body}
+        provider_params = {k: v for k, v in params.items() if v is not None}
         if masked_tools:
-            params["tools"] = masked_tools
-            if "tool_choice" in body:
-                params["tool_choice"] = body["tool_choice"]
+            provider_params["tools"] = masked_tools
+            if tool_choice is not None:
+                provider_params["tool_choice"] = tool_choice
+        masked_sha = masked_hash("|".join(masked_texts))
+
+        def guard_meta(decision: str, reason: str | None, event: str | None,
+                       stage: str = "inbound_prompt", route: str | None = None) -> dict[str, Any]:
+            return {
+                "decision": decision,
+                "category": (guardrail_result or {}).get("category"),
+                "matched_rules": (guardrail_result or {}).get("matched_rules") or [],
+                "reason_code": reason,
+                "route_to_model": route,
+                "stage": stage,
+                "screen_skipped": screen_skipped,
+                "event": event,
+            }
+
+        # ---- streaming path ----
+        if stream:
+            restorer = SafeRestorer()
+            response_id = ("resp_" if shape == "responses" else "chatcmpl-") + secrets.token_hex(12)
+            created = int(time.time())
+            stream_state = {"started": False, "outbound_blocked": False, "notice": None, "error": None}
+
+            def ensure_stream_started() -> None:
+                if stream_state["started"]:
+                    return
+                stream_state["started"] = True
+                headers = dict(base_headers)
+                if route_to_model:
+                    headers["X-ONDS-Reroute"] = route_to_model
+                if guardrail_result and guardrail_result.get("decision") == "warn":
+                    headers["X-ONDS-Policy-Warning"] = str(guardrail_result.get("notice") or "")
+                if screen_skipped:
+                    headers["X-OpenNodeShift-Screen"] = "skipped"
+                self._start_sse(headers)
+                if shape == "chat":
+                    self._sse_data({
+                        "id": response_id, "object": "chat.completion.chunk", "created": created,
+                        "model": effective_model,
+                        "choices": [{"index": 0, "delta": {"role": "assistant"}, "finish_reason": None}],
+                    })
+                else:
+                    self._sse_data({
+                        "type": "response.created",
+                        "response": {
+                            "id": response_id, "object": "response", "created_at": created,
+                            "status": "in_progress", "model": effective_model, "output": [], "error": None,
+                        },
+                    }, event="response.created")
+
+            def screen_chunk(masked_piece: str) -> str | None:
+                """Return a notice when outbound screening blocks this piece."""
+                if not cfg.outbound_screening or cfg.guardrails is None:
+                    return None
+                try:
+                    ogr = cfg.guardrails.screen({
+                        "workspace_id": cfg.workspace_id,
+                        "conversation_id": conversation_id,
+                        "request_id": request_id,
+                        "user_id": actor,
+                        "stage": "outbound_answer",
+                        "trigger": str(self.headers.get("X-ONDS-Trigger") or "user"),
+                        "project_id": str(model_body.get("project_id") or "*"),
+                        "model": effective_model,
+                        "text": masked_piece,
+                        "content_type": "text/plain",
+                    })
+                except GuardrailError:
+                    if cfg.guard_fail_mode == "closed":
+                        return "Could not check this answer."
+                    return None
+                if ogr.get("decision") == "block":
+                    return str(ogr.get("notice") or "This answer was blocked by policy.")
+                return None
+
+            def emit_restored(masked_piece: str) -> bool:
+                """Restore and send one safe chunk. Return False if blocked."""
+                nonlocal guardrail_event
+                if not masked_piece:
+                    return True
+                notice = screen_chunk(masked_piece)
+                if notice is not None:
+                    stream_state["outbound_blocked"] = True
+                    stream_state["notice"] = notice
+                    guardrail_event = "guardrail.blocked"
+                    ensure_stream_started()
+                    if shape == "chat":
+                        self._sse_data(_error_body("policy_blocked", notice, "policy_error"))
+                        self._sse_done()
+                    else:
+                        self._sse_data({
+                            "type": "response.failed",
+                            "response": {
+                                "id": response_id, "object": "response", "created_at": created,
+                                "status": "failed", "model": effective_model, "output": [],
+                                "error": {"code": "policy_blocked", "message": notice},
+                            },
+                        }, event="response.failed")
+                    return False
+                try:
+                    restored = cfg.detect.restore(cfg.workspace_id, conversation_id, masked_piece, version)
+                    text = restored["restored_text"]
+                except Exception:
+                    text = masked_piece
+                    stream_state["error"] = "restore_failed"
+                ensure_stream_started()
+                if text:
+                    if shape == "chat":
+                        self._sse_data({
+                            "id": response_id, "object": "chat.completion.chunk", "created": created,
+                            "model": effective_model,
+                            "choices": [{"index": 0, "delta": {"content": text}, "finish_reason": None}],
+                        })
+                    else:
+                        self._sse_data({
+                            "type": "response.output_text.delta",
+                            "item_id": "msg_" + response_id[5:],
+                            "output_index": 0, "content_index": 0, "delta": text,
+                        }, event="response.output_text.delta")
+                return True
+
+            received: list[str] = []
+
+            def on_masked_delta(delta: str) -> None:
+                received.append(delta)
+                piece = restorer.feed(delta)
+                if piece:
+                    emit_restored(piece)
+
+            try:
+                out = cfg.provider.stream_chat(effective_model, masked_messages, on_masked_delta, **provider_params)
+            except ProviderError as exc:
+                code = str(exc)
+                http_code = 429 if code == "provider_rate_limited" else (504 if code == "provider_timeout" else 502)
+                safe_code = code if code in ("provider_rate_limited", "provider_timeout") else "provider_unavailable"
+                self._audit(cfg, request_id, actor, conversation_id, model, None, http_code, "failed",
+                            safe_code, started, counts, masked_sha=masked_sha, path=path, entity_total=entity_total)
+                if stream_state["started"]:
+                    if shape == "chat":
+                        self._sse_data(_error_body(safe_code, "The model provider failed.", "server_error"))
+                        self._sse_done()
+                    else:
+                        self._sse_data({
+                            "type": "response.failed",
+                            "response": {
+                                "id": response_id, "object": "response", "created_at": created,
+                                "status": "failed", "model": effective_model, "output": [],
+                                "error": {"code": safe_code, "message": "The model provider failed."},
+                            },
+                        }, event="response.failed")
+                else:
+                    self._send_json(http_code, _error_body(safe_code, "The model provider failed.", "server_error"), base_headers)
+                return
+            except Exception:
+                self._audit(cfg, request_id, actor, conversation_id, model, None, 502, "failed",
+                            "provider_unavailable", started, counts, masked_sha=masked_sha, path=path, entity_total=entity_total)
+                if stream_state["started"]:
+                    if shape == "chat":
+                        self._sse_data(_error_body("provider_unavailable", "The model provider failed.", "server_error"))
+                        self._sse_done()
+                    else:
+                        self._sse_data({
+                            "type": "response.failed",
+                            "response": {
+                                "id": response_id, "object": "response", "created_at": created,
+                                "status": "failed", "model": effective_model, "output": [],
+                                "error": {"code": "provider_unavailable", "message": "The model provider failed."},
+                            },
+                        }, event="response.failed")
+                else:
+                    self._send_json(502, _error_body("provider_unavailable", "The model provider failed.", "server_error"), base_headers)
+                return
+
+            if not stream_state["outbound_blocked"]:
+                tail = restorer.flush()
+                if tail:
+                    emit_restored(tail)
+            if stream_state["outbound_blocked"]:
+                model_used = out.get("model_used") or effective_model
+                if model_used == "auto" and cfg.provider.name == "echo":
+                    model_used = cfg.echo_model
+                self._audit(cfg, request_id, actor, conversation_id, model, model_used, 200, "blocked",
+                            "policy_match", started, counts, token_usage=out.get("usage") or {},
+                            masked_sha=masked_sha, entity_total=entity_total,
+                            guardrail=guard_meta("block", "policy_match", "guardrail.blocked", "outbound_answer"),
+                            path=path, extra={"stream_incomplete": True})
+                return
+
+            usage = out.get("usage") or {}
+            model_used = out.get("model_used") or effective_model
+            if model_used == "auto" and cfg.provider.name == "echo":
+                model_used = cfg.echo_model
+            full_masked = "".join(received)
+            try:
+                full_restored = cfg.detect.restore(cfg.workspace_id, conversation_id, full_masked, version)["restored_text"]
+            except Exception:
+                full_restored = full_masked
+            ensure_stream_started()
+            if shape == "chat":
+                final_chunk = {
+                    "id": response_id, "object": "chat.completion.chunk", "created": created,
+                    "model": model_used,
+                    "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}],
+                }
+                if include_usage:
+                    final_chunk["usage"] = usage
+                self._sse_data(final_chunk)
+                if include_usage:
+                    self._sse_data({
+                        "id": response_id, "object": "chat.completion.chunk", "created": created,
+                        "model": model_used, "choices": [], "usage": usage,
+                    })
+                self._sse_done()
+            else:
+                response_obj = {
+                    "id": response_id, "object": "response", "created_at": created,
+                    "status": "completed", "model": model_used,
+                    "output": [{
+                        "type": "message", "id": "msg_" + response_id[5:], "status": "completed",
+                        "role": "assistant",
+                        "content": [{"type": "output_text", "text": full_restored, "annotations": []}],
+                    }],
+                    "usage": {
+                        "input_tokens": int(usage.get("prompt_tokens") or 0),
+                        "output_tokens": int(usage.get("completion_tokens") or 0),
+                        "total_tokens": int(usage.get("total_tokens") or 0),
+                    },
+                    "error": None,
+                }
+                self._sse_data({"type": "response.completed", "response": response_obj}, event="response.completed")
+                if model_body.get("store", True) is not False:
+                    self._store_response(response_id, actor, response_obj)
+            self._audit(cfg, request_id, actor, conversation_id, model, model_used, 200, "allowed",
+                        (guardrail_result or {}).get("reason_code") or None,
+                        started, counts, token_usage=usage, masked_sha=masked_sha,
+                        entity_total=entity_total, warnings=[stream_state["error"]] if stream_state["error"] else None,
+                        guardrail=guard_meta(
+                            "allowed", (guardrail_result or {}).get("reason_code"),
+                            guardrail_event or "guardrail.allowed", route=route_to_model),
+                        path=path)
+            return
+
+        # ---- non-streaming path ----
         try:
-            out = cfg.provider.chat(effective_model, masked_messages, **params)
+            out = cfg.provider.chat(effective_model, masked_messages, **provider_params)
         except ProviderError as exc:
             code = str(exc)
             http_code = 429 if code == "provider_rate_limited" else (504 if code == "provider_timeout" else 502)
             safe_code = code if code in ("provider_rate_limited", "provider_timeout") else "provider_unavailable"
             self._audit(cfg, request_id, actor, conversation_id, model, None, http_code, "failed",
-                        safe_code, started, counts, masked_sha=masked_hash("|".join(masked_texts)))
+                        safe_code, started, counts, masked_sha=masked_sha, path=path, entity_total=entity_total)
             self._send_json(http_code, _error_body(safe_code, "The model provider failed.", "server_error"), base_headers)
             return
         except Exception:
             self._audit(cfg, request_id, actor, conversation_id, model, None, 502, "failed",
-                        "provider_unavailable", started, counts, masked_sha=masked_hash("|".join(masked_texts)))
+                        "provider_unavailable", started, counts, masked_sha=masked_sha, path=path, entity_total=entity_total)
             self._send_json(502, _error_body("provider_unavailable", "The model provider failed.", "server_error"), base_headers)
             return
 
         content_masked = out.get("content") or ""
-        # 2.5) Optional outbound screening of the masked answer.
         outbound_blocked = False
         outbound_notice: str | None = None
         if cfg.outbound_screening and cfg.guardrails is not None:
@@ -617,7 +1117,7 @@ class GatewayHandler(BaseHTTPRequestHandler):
                     "user_id": actor,
                     "stage": "outbound_answer",
                     "trigger": str(self.headers.get("X-ONDS-Trigger") or "user"),
-                    "project_id": str(body.get("project_id") or "*"),
+                    "project_id": str(model_body.get("project_id") or "*"),
                     "model": effective_model,
                     "text": content_masked if isinstance(content_masked, str) else "",
                     "content_type": "text/plain",
@@ -653,18 +1153,45 @@ class GatewayHandler(BaseHTTPRequestHandler):
         if model_used == "auto" and cfg.provider.name == "echo":
             model_used = cfg.echo_model
         usage = out.get("usage") or {}
-        response = {
-            "id": "chatcmpl-" + secrets.token_hex(12),
-            "object": "chat.completion",
-            "created": int(time.time()),
-            "model": model_used,
-            "choices": [{
-                "index": 0,
-                "message": {"role": "assistant", "content": content},
-                "finish_reason": "stop",
-            }],
-            "usage": usage,
-        }
+
+        if shape == "chat":
+            response = {
+                "id": "chatcmpl-" + secrets.token_hex(12),
+                "object": "chat.completion",
+                "created": int(time.time()),
+                "model": model_used,
+                "choices": [{
+                    "index": 0,
+                    "message": {"role": "assistant", "content": content},
+                    "finish_reason": "stop",
+                }],
+                "usage": usage,
+            }
+        else:
+            response_id = "resp_" + secrets.token_hex(12)
+            response = {
+                "id": response_id,
+                "object": "response",
+                "created_at": int(time.time()),
+                "status": "incomplete" if outbound_blocked else "completed",
+                "model": model_used,
+                "output": [{
+                    "type": "message",
+                    "id": "msg_" + response_id[5:],
+                    "status": "completed" if not outbound_blocked else "incomplete",
+                    "role": "assistant",
+                    "content": [{"type": "output_text", "text": content, "annotations": []}],
+                }],
+                "usage": {
+                    "input_tokens": int(usage.get("prompt_tokens") or 0),
+                    "output_tokens": int(usage.get("completion_tokens") or 0),
+                    "total_tokens": int(usage.get("total_tokens") or 0),
+                },
+                "error": None if not outbound_blocked else {"code": "policy_blocked", "message": content},
+            }
+            if model_body.get("store", True) is not False and not outbound_blocked:
+                self._store_response(response_id, actor, response)
+
         headers = dict(base_headers)
         if warnings:
             headers["X-ONDS-Warnings"] = ",".join(sorted(set(warnings)))
@@ -688,26 +1215,33 @@ class GatewayHandler(BaseHTTPRequestHandler):
         if screen_skipped and not outbound_blocked and decision_value == "allowed":
             audit_event = "guardrail.failed_open"
         self._audit(cfg, request_id, actor, conversation_id, model, model_used, 200, decision_value, reason_value,
-                    started, counts, token_usage=usage, masked_sha=masked_hash("|".join(masked_texts)),
+                    started, counts, token_usage=usage, masked_sha=masked_sha,
                     entity_total=entity_total, warnings=sorted(set(warnings)),
-                    guardrail={
-                        "decision": "blocked" if outbound_blocked else (guardrail_result.get("decision") if guardrail_result else "allow"),
-                        "category": (guardrail_result or {}).get("category"),
-                        "matched_rules": (guardrail_result or {}).get("matched_rules") or [],
-                        "reason_code": reason_value,
-                        "route_to_model": route_to_model,
-                        "stage": "outbound_answer" if outbound_blocked else "inbound_prompt",
-                        "screen_skipped": screen_skipped,
-                        "event": audit_event,
-                    })
+                    guardrail=guard_meta(
+                        "blocked" if outbound_blocked else (guardrail_result.get("decision") if guardrail_result else "allow"),
+                        reason_value, audit_event,
+                        "outbound_answer" if outbound_blocked else "inbound_prompt", route_to_model),
+                    path=path)
         self._send_json(200, response, headers)
+
+    def _store_response(self, response_id: str, actor: str, payload: dict[str, Any]) -> None:
+        stored = dict(payload)
+        stored["_actor"] = actor
+        stored["_stored_at"] = int(time.time())
+        self.cfg.stored_responses[response_id] = stored
+        # Keep the in-memory store bounded in this MVP.
+        if len(self.cfg.stored_responses) > 500:
+            oldest = min(self.cfg.stored_responses, key=lambda k: self.cfg.stored_responses[k].get("_stored_at", 0))
+            self.cfg.stored_responses.pop(oldest, None)
 
     def _audit(self, cfg: GatewayConfig, request_id: str, actor: str, conversation_id: str,
                model_requested: str, model_used: str | None, status: int, decision: str,
                reason_code: str | None, started: float, counts: dict[str, int],
                token_usage: dict | None = None, masked_sha: str | None = None,
                entity_total: int | None = None, warnings: list[str] | None = None,
-               guardrail: dict[str, Any] | None = None) -> None:
+               guardrail: dict[str, Any] | None = None,
+               path: str = "/v1/chat/completions",
+               extra: dict[str, Any] | None = None) -> None:
         if not cfg.audit and not cfg.usage:
             return
         row = {
@@ -715,7 +1249,7 @@ class GatewayHandler(BaseHTTPRequestHandler):
             "actor": actor,
             "workspace_id": cfg.workspace_id,
             "conversation_id": conversation_id,
-            "path": "/v1/chat/completions",
+            "path": path,
             "model_requested": model_requested,
             "model_used": model_used,
             "status": status,
@@ -738,11 +1272,12 @@ class GatewayHandler(BaseHTTPRequestHandler):
             row["screen_stage"] = guardrail.get("stage")
             row["screen_skipped"] = bool(guardrail.get("screen_skipped"))
             row["guardrail_event"] = guardrail.get("event")
+        if extra:
+            row.update(extra)
         if cfg.usage:
             try:
                 cfg.usage.write(row)
             except Exception as exc:  # pragma: no cover - best effort
-                import sys
                 sys.stderr.write(f"[usage] write failed: {exc}\n")
         if cfg.audit:
             cfg.audit.write(row)

@@ -98,7 +98,10 @@ OpenAI-compatible API. Tests from SPEC examples (Emirates ID, IBAN, Arabic names
 - [x] Docker build check on clean host + image digest pinning (base image python:3.12-slim@sha256:5b5fe805...).
 - [x] Postgres persistence (maps, audit, usage) — optional via ONDS_DATABASE_URL; compose includes postgres.
 - [x] Detection maps encrypted at rest with AES-256-GCM; key from `ONDS_DETECTION_MAP_KEY` (base64, 32 bytes). Compose and `.env.example` updated.
-- [ ] Remaining MVP: web chat UI (EN/AR); guardrails probes; admin/roles; NER model; `/v1/responses` + streaming.
+- [x] Web chat UI (EN/AR) served by the gateway at `/`.
+- [x] Admin roles, access matrix, audit query and JSON/CSV export behind `ONDS_ADMIN_KEYS`.
+- [x] `/v1/responses` (non-streaming + SSE) and streaming on `/v1/chat/completions`; stored responses GET/DELETE.
+- [ ] Remaining MVP: local NER model (EN/AR); usage/cost views, budgets and SIEM; login/SSO; Anthropic/Google adapters; rate limits.
 - Reports: `docs/AUDIT_SWEEP.md` (P11), `docs/LICENCE_BRANDING_GUARD.md` (P12).
 - **Acceptance:** fresh machine → `compose up` → chat with a cloud model sees only placeholders
   (prove with a local echo/fake provider); kill detection ⇒ request stops; audit shows every step.

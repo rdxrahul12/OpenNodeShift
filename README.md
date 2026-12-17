@@ -17,7 +17,7 @@ English · [العربية](README.ar.md) · [Docs](docs/PLAN.md) · [Goal](GOAL
 
 > **Status: early MVP core.** The detection service, the OpenAI-compatible gateway,
 > guardrails probes, a minimal EN/AR web chat page and the audit log are in this repo
-> and tested locally (67 tests). Everything else marked **Planned** below is not built
+> and tested locally (74 tests). Everything else marked **Planned** below is not built
 > yet — we never show a demo or a command that does not work today.
 > The Docker Compose build has not been run in our dev environment yet; the Python
 > start commands in Quickstart are tested.
@@ -59,12 +59,12 @@ Status is honest. **Planned** means designed in [`GOAL.md`](GOAL.md), not built 
 |---|---|
 | PII anonymization — detect, mask to `<PERSON_1>`, restore in reply, fail-closed | **MVP core, partial**: rules for IDs/IBAN/cards/phones/emails/TRN/keys/IP (EN/AR samples), heuristic names, per-chat map; no NER model yet |
 | Security guardrails — plain-language policy probes, block or reroute | Shipped (MVP core) |
-| Multi-model gateway — OpenAI-compatible `/v1/chat/completions` + `/v1/models`; echo provider + one OpenAI-compatible upstream | **MVP core, partial**: non-streaming chat, no `/v1/responses` yet |
+| Multi-model gateway — OpenAI-compatible `/v1/chat/completions`, `/v1/responses` + `/v1/models`; echo provider + one OpenAI-compatible upstream | **MVP core, partial**: streaming (SSE) and stored responses; no Anthropic/Google adapters, Auto mode, rate limits or budgets yet |
 | Admin — workspaces, roles, SSO, usage/cost, budgets, audit log to SIEM | **MVP core, partial**: roles, access matrix, audit query and JSON/CSV export with admin keys; no login/SSO, usage views, budgets or SIEM yet |
-| OpenAI-compatible API (`/v1/chat/completions`, `/v1/responses`) | **MVP core, partial**: `/v1/chat/completions` and `/v1/models`; `/v1/responses` and streaming planned |
+| OpenAI-compatible API (`/v1/chat/completions`, `/v1/responses`) | **MVP core**: chat completions, responses, streaming, stored responses, models list; platform `/api/v1` partial (audit, roles, access matrix) |
 | Knowledge base (RAG) with citations | Planned (phase 2) |
 | Connectors (MCP servers, OpenAPI import, native tools) + approval before writes | Planned (phase 2) |
-| Tests from SPEC examples | **MVP core**: 33 tests pass (`python -m unittest discover -s tests`) |
+| Tests from SPEC examples | **MVP core**: 74 tests pass (`python -m unittest discover -s tests`) |
 | Agents on schedule / webhook / event, with human approvals | Planned (phase 2) |
 | Meeting assistant — record, transcribe, summarise, action items | Planned (phase 3) |
 | Deployment — Docker one-server, Kubernetes/Helm, air-gapped, hybrid | Planned (MVP → phase 3) |
@@ -136,6 +136,20 @@ curl -s http://127.0.0.1:8080/v1/chat/completions \
 Open the chat page in a browser: <http://127.0.0.1:8080/>. Click **Settings**,
 paste your API key (`ONDS_API_KEYS`), pick a model and send a message. Use the
 top-right button to switch between English and Arabic (RTL).
+
+Streaming and the Responses API work the same way:
+
+```bash
+curl -sN http://127.0.0.1:8080/v1/chat/completions \
+  -H "Authorization: Bearer onds_sk_dev_change_me" \
+  -H "Content-Type: application/json" \
+  -d '{"model":"auto","stream":true,"messages":[{"role":"user","content":"Email Sarah Malik"}]}'
+
+curl -s http://127.0.0.1:8080/v1/responses \
+  -H "Authorization: Bearer onds_sk_dev_change_me" \
+  -H "Content-Type: application/json" \
+  -d '{"model":"auto","input":"Email Sarah Malik at Acme Holdings."}'
+```
 
 Optional admin API: set `ONDS_ADMIN_KEYS` to a separate key, then:
 

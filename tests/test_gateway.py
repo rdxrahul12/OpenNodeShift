@@ -190,7 +190,7 @@ class GatewayTests(GatewayTestBase):
         })
         self.assertEqual(code, 400)
         code, payload, _ = self.request("/v1/chat/completions", "POST", {
-            "model": "auto", "stream": True, "messages": [{"role": "user", "content": "hi"}],
+            "model": "auto", "n": 2, "messages": [{"role": "user", "content": "hi"}],
         })
         self.assertEqual(code, 400)
         self.assertEqual(payload["error"]["code"], "unsupported_param")
