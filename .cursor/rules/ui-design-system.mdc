@@ -1,0 +1,31 @@
+---
+description: OpenNodeShift UI design system and frontend stack rules
+globs:
+  - "apps/studio/**"
+  - "apps/web/**"
+alwaysApply: true
+---
+
+# OpenNodeShift UI rules
+
+Full rules live in `AGENTS.md` at the repository root. Summary for UI work:
+
+- Project name is OpenNodeShift. Never use NodeShift as branding (clean-room rule).
+- English-only UI strings. Do not write raw PII to logs, audit rows or errors.
+- Stack:
+  - `@xyflow/react` + `elkjs` for node canvas and auto-layout
+  - shadcn/ui (Base UI primitives, `@base-ui/react`) + Tailwind CSS v4 + `cmdk`
+  - `lucide-react` + Hugeicons
+  - `motion` (`motion/react`) + Animate UI patterns + `@number-flow/react`
+  - Vercel AI Elements / Beautiful UI patterns for run states and approvals
+  - React Bits + Magic UI patterns (`BorderBeam`, `AnimatedBeam`, `BentoGrid`)
+  - `sonner` for toasts
+- Copy-paste component code lives in `components/ui` (shadcn compatible). Avoid
+  black-box UI libraries.
+- Visual craft: 1px `border-zinc-800` hairlines, `bg-zinc-950` -> `bg-zinc-900` ->
+  `bg-zinc-800/50` elevation, `tabular-nums` + monospace (Geist Mono or JetBrains
+  Mono) for numbers/IDs/JSON, springs `{ stiffness: 400, damping: 30 }`.
+- No purple-blue gradients, no heavy drop shadows, no plain unstyled boxes.
+- Keep node shells, port handles, inspector forms and execution logs decoupled and
+  strongly typed in TypeScript. No `any` in exported props.
+- UI workspace: `apps/studio`. Check with `npm run build`.
