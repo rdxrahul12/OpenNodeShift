@@ -4,13 +4,13 @@
 Clean-room implementation of research/specs/anonymization.md (MVP scope):
 - deterministic rules + checksums (emails, phones, IBAN, cards, Emirates ID,
   TRN, IPs, API keys/secrets, confidentiality markers, health context, amounts)
-- a small deterministic name/organisation heuristic (stand-in until a local
-  NER model is added; AR + EN samples from the SPEC)
+- an English NER model (spaCy, configurable with ONDS_NER_MODEL; falls back
+  to the deterministic name/organisation heuristic when the model is missing)
 - custom keyword/regex entities
 - per-conversation placeholder map with alias reuse and literal escaping
 - restore with unknown/malformed placeholder warnings
 
-Rules come first, names second. The MVP does not ship an NER model yet.
+Rules come first, names second.
 """
 
 from __future__ import annotations
@@ -433,6 +433,68 @@ class MaskResult:
     mapping: dict[str, str] | None = None  # lab only
 
 
+_NER_STATE: dict[str, Any] | None = None
+_NER_LOCK = threading.Lock()
+
+
+def _get_ner() -> tuple[Any, str | None]:
+    """Load the local NER model once. Returns (nlp, model_name) or (None, None)."""
+    global _NER_STATE
+    if _NER_STATE is not None:
+        return _NER_STATE.get("nlp"), _NER_STATE.get("model")
+    with _NER_LOCK:
+        if _NER_STATE is not None:
+            return _NER_STATE.get("nlp"), _NER_STATE.get("model")
+        model = os.environ.get("ONDS_NER_MODEL", "en_core_web_sm").strip()
+        nlp = None
+        name: str | None = None
+        if model and model.lower() not in ("off", "none", "0", "false"):
+            try:
+                import spacy  # type: ignore
+
+                nlp = spacy.load(model)
+                name = model
+            except Exception:
+                nlp = None
+                name = None
+        _NER_STATE = {"nlp": nlp, "model": name}
+        return nlp, name
+
+
+def ner_status() -> dict[str, Any]:
+    nlp, name = _get_ner()
+    return {"loaded": nlp is not None, "model": name}
+
+
+def _ner_candidates(text: str) -> list[Candidate]:
+    nlp, _ = _get_ner()
+    if nlp is None or not text.strip():
+        return []
+    out: list[Candidate] = []
+    try:
+        doc = nlp(text)
+    except Exception:
+        return []
+    for ent in doc.ents:
+        span = ent.text.strip()
+        if not span:
+            continue
+        # The bundled model is English-only. Skip non-Latin spans (for example
+        # Arabic names) so the deterministic rules handle those samples.
+        if re.search(r"[\u0600-\u06FF]", span) or not re.search(r"[A-Za-z]", span):
+            continue
+        # Short all-caps tokens such as TRN, IBAN or ID are type keywords, not names.
+        if span.isupper() and len(span) <= 4 and span.isalpha():
+            continue
+        if ent.label_ == "PERSON":
+            # Lower priority than the trigger/possessive heuristics so that
+            # phrases like "Email Sarah Malik" keep the tighter name span.
+            out.append(Candidate(ent.start_char, ent.end_char, T_PERSON, 10, "ner_person", ent.text))
+        elif ent.label_ == "ORG":
+            out.append(Candidate(ent.start_char, ent.end_char, T_ORG, 11, "ner_org", ent.text))
+    return out
+
+
 def _heuristic_names(text: str, norm: str) -> list[Candidate]:
     out: list[Candidate] = []
     # Organizations first (they own their spans).
@@ -608,6 +670,12 @@ def _detect(text: str, options: dict[str, Any] | None) -> list[Candidate]:
             cands.append(Candidate(m.start(), m.end(), T_AMOUNT, 14, "rule", text[m.start():m.end()]))
 
     if T_PERSON in enabled or T_ORG in enabled:
+        for c in _ner_candidates(text):
+            if c.type == T_PERSON and T_PERSON not in enabled:
+                continue
+            if c.type == T_ORG and T_ORG not in enabled:
+                continue
+            cands.append(c)
         for c in _heuristic_names(text, norm):
             if c.type == T_PERSON and T_PERSON not in enabled:
                 continue

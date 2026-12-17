@@ -101,7 +101,10 @@ OpenAI-compatible API. Tests from SPEC examples (Emirates ID, IBAN, Arabic names
 - [x] Web chat UI (EN/AR) served by the gateway at `/`.
 - [x] Admin roles, access matrix, audit query and JSON/CSV export behind `ONDS_ADMIN_KEYS`.
 - [x] `/v1/responses` (non-streaming + SSE) and streaming on `/v1/chat/completions`; stored responses GET/DELETE.
-- [ ] Remaining MVP: local NER model (EN/AR); usage/cost views, budgets and SIEM; login/SSO; Anthropic/Google adapters; rate limits.
+- [x] Local English NER model (spaCy `en_core_web_sm`, env `ONDS_NER_MODEL`, heuristic fallback); rules unchanged.
+- [x] Anthropic and Google adapters; per-key rate limits (`ONDS_RATE_LIMIT_RPM`); usage summary; token budgets (admin CRUD + gateway enforcement).
+- [x] React studio workspace (`apps/studio`) with the UI stack from `AGENTS.md` (not yet served by the gateway).
+- [ ] Still open for later: SSO/login, SIEM export, cost pricing and alert thresholds, alert-only budget thresholds, budget persistence across restarts, live Docker/Postgres verification, demo GIF.
 - Reports: `docs/AUDIT_SWEEP.md` (P11), `docs/LICENCE_BRANDING_GUARD.md` (P12).
 - **Acceptance:** fresh machine → `compose up` → chat with a cloud model sees only placeholders
   (prove with a local echo/fake provider); kill detection ⇒ request stops; audit shows every step.

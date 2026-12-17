@@ -8,6 +8,7 @@ See research/specs/admin-rbac-audit.md section 3.4.
 from __future__ import annotations
 
 import csv
+import datetime as _dt
 import io
 import json
 import secrets
@@ -127,6 +128,129 @@ def new_export_id() -> str:
 
 def export_created_at() -> str:
     return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+
+
+def period_start(period: str, now: float | None = None) -> float:
+    """UTC epoch seconds at the start of the current budget period."""
+    now_dt = _dt.datetime.fromtimestamp(now if now is not None else time.time(), _dt.timezone.utc)
+    if period == "weekly":
+        start = (now_dt - _dt.timedelta(days=now_dt.weekday())).replace(hour=0, minute=0, second=0, microsecond=0)
+    elif period == "yearly":
+        start = now_dt.replace(month=1, day=1, hour=0, minute=0, second=0, microsecond=0)
+    else:  # monthly (default)
+        start = now_dt.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    return start.timestamp()
+
+
+def parse_ts(value: Any) -> float | None:
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        return _dt.datetime.strptime(value, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=_dt.timezone.utc).timestamp()
+    except ValueError:
+        return None
+
+
+def _row_cost(row: dict[str, Any]) -> float:
+    cost = row.get("cost_usd")
+    if isinstance(cost, dict):
+        total = cost.get("total")
+        return float(total) if isinstance(total, (int, float)) else 0.0
+    if isinstance(cost, (int, float)):
+        return float(cost)
+    return 0.0
+
+
+def usage_summary(rows: list[dict[str, Any]], group_by: str = "model",
+                  from_ts: float | None = None, to_ts: float | None = None) -> dict[str, Any]:
+    """Aggregate audit rows into numeric usage totals and groups (no text)."""
+    groups: dict[str, dict[str, Any]] = {}
+    totals = {"requests": 0, "input_tokens": 0, "output_tokens": 0, "total_tokens": 0, "cost_usd": 0.0}
+    for row in rows:
+        ts = parse_ts(row.get("ts"))
+        if from_ts is not None and ts is not None and ts < from_ts:
+            continue
+        if to_ts is not None and ts is not None and ts > to_ts:
+            continue
+        usage = row.get("usage") if isinstance(row.get("usage"), dict) else {}
+        inp = int(usage.get("prompt_tokens") or usage.get("input_tokens") or 0)
+        out = int(usage.get("completion_tokens") or usage.get("output_tokens") or 0)
+        total = int(usage.get("total_tokens") or (inp + out))
+        cost = _row_cost(row)
+        if group_by == "user":
+            key = str(row.get("actor") or "anonymous")
+        elif group_by == "workspace":
+            key = str(row.get("workspace_id") or "default")
+        else:
+            key = str(row.get("model_used") or row.get("model_requested") or "unknown")
+        bucket = groups.setdefault(key, {"key": key, "requests": 0, "input_tokens": 0,
+                                         "output_tokens": 0, "total_tokens": 0, "cost_usd": 0.0})
+        bucket["requests"] += 1
+        bucket["input_tokens"] += inp
+        bucket["output_tokens"] += out
+        bucket["total_tokens"] += total
+        bucket["cost_usd"] += cost
+        totals["requests"] += 1
+        totals["input_tokens"] += inp
+        totals["output_tokens"] += out
+        totals["total_tokens"] += total
+        totals["cost_usd"] += cost
+    return {
+        "object": "usage_summary",
+        "group_by": group_by,
+        "totals": totals,
+        "groups": sorted(groups.values(), key=lambda g: g["total_tokens"], reverse=True),
+    }
+
+
+def budget_spend(rows: list[dict[str, Any]], budget: dict[str, Any], workspace_id: str,
+                 now: float | None = None) -> float:
+    """Spend for one budget in its current period (tokens or priced USD)."""
+    since = period_start(str(budget.get("period") or "monthly"), now)
+    scope = str(budget.get("scope") or "workspace")
+    scope_id = str(budget.get("scope_id") or "")
+    metric = str(budget.get("metric") or "tokens")
+    total = 0.0
+    for row in rows:
+        ts = parse_ts(row.get("ts"))
+        if ts is not None and ts < since:
+            continue
+        if scope == "member" and scope_id and str(row.get("actor") or "") != scope_id:
+            continue
+        if scope == "workspace" and scope_id and scope_id not in ("*", workspace_id, str(row.get("workspace_id") or "")):
+            continue
+        if scope == "org" and scope_id and scope_id not in ("*", workspace_id):
+            continue
+        if metric == "usd":
+            total += _row_cost(row)
+        else:
+            usage = row.get("usage") if isinstance(row.get("usage"), dict) else {}
+            inp = int(usage.get("prompt_tokens") or usage.get("input_tokens") or 0)
+            out = int(usage.get("completion_tokens") or usage.get("output_tokens") or 0)
+            total += int(usage.get("total_tokens") or (inp + out))
+    return total
+
+
+def applicable_budget(budgets: list[dict[str, Any]], actor: str, workspace_id: str) -> dict[str, Any] | None:
+    """Pick the most specific enabled budget: member > workspace > org."""
+    rank = {"member": 3, "workspace": 2, "agent": 2, "org": 1}
+    candidates = []
+    for b in budgets:
+        if not b.get("enabled", True):
+            continue
+        scope = str(b.get("scope") or "workspace")
+        scope_id = str(b.get("scope_id") or "")
+        if scope == "member":
+            if scope_id and scope_id != actor:
+                continue
+        elif scope in ("workspace", "agent"):
+            if scope_id and scope_id not in ("*", workspace_id):
+                continue
+        candidates.append((rank.get(scope, 0), b))
+    if not candidates:
+        return None
+    candidates.sort(key=lambda item: item[0], reverse=True)
+    return candidates[0][1]
 
 
 def render_export(fmt: str, rows: list[dict[str, Any]]) -> tuple[str, str]:

@@ -14,7 +14,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from onds_detect.engine import MapStore, mask_text, restore_text  # noqa: E402
+from onds_detect.engine import MapStore, mask_text, ner_status, restore_text  # noqa: E402
 
 
 def _make_store():
@@ -62,13 +62,15 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         path = self.path.split("?")[0]
         if path == "/healthz":
+            ner = ner_status()
             self._send(200, {
                 "status": "ok",
                 "service": "detect",
                 "rules_loaded": True,
                 "map_store_ok": True,
-                "ner_loaded": False,
-                "name_detector": "heuristic",
+                "ner_loaded": bool(ner.get("loaded")),
+                "ner_model": ner.get("model"),
+                "name_detector": "spacy+heuristic" if ner.get("loaded") else "heuristic",
             })
             return
         self._send(404, {"error": {"code": "not_found", "message": "Not found."}})

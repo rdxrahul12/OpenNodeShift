@@ -57,6 +57,9 @@ class GatewayConfig:
     admin_keys: list[str] = field(default_factory=list)
     audit_exports: dict[str, dict[str, Any]] = field(default_factory=dict)
     stored_responses: dict[str, dict[str, Any]] = field(default_factory=dict)
+    rate_limit_rpm: int = 0
+    rate_buckets: dict[str, list[float]] = field(default_factory=dict)
+    budgets: list[dict[str, Any]] = field(default_factory=list)
 
 
 def _error_body(code: str, message: str, err_type: str = "invalid_request_error",
@@ -233,7 +236,8 @@ class GatewayHandler(BaseHTTPRequestHandler):
         if path.startswith("/api/v1/audit/exports/"):
             self._handle_audit_export_download(path)
             return
-        if path in ("/api/v1/audit", "/api/v1/roles", "/api/v1/access-matrix"):
+        if path in ("/api/v1/audit", "/api/v1/roles", "/api/v1/access-matrix",
+                    "/api/v1/usage", "/api/v1/budgets"):
             self._handle_admin_get(path)
             return
         if path.startswith("/v1/responses/"):
@@ -301,12 +305,25 @@ class GatewayHandler(BaseHTTPRequestHandler):
             else:
                 self._admin_error(404, "not_found", "The audit export was not found.", request_id, "not_found_error")
             return
+        if path.startswith("/api/v1/budgets/"):
+            self._handle_budget_delete(path)
+            return
+        self._send_json(404, _error_body("not_found", "Not found.", "not_found_error"))
+
+    def do_PATCH(self):
+        path = self.path.split("?")[0]
+        if path.startswith("/api/v1/budgets/"):
+            self._handle_budget_patch(path)
+            return
         self._send_json(404, _error_body("not_found", "Not found.", "not_found_error"))
 
     def do_POST(self):
         path = self.path.split("?")[0]
         if path == "/api/v1/audit/exports":
             self._handle_audit_export_create()
+            return
+        if path == "/api/v1/budgets":
+            self._handle_budget_create()
             return
         if path == "/v1/chat/completions":
             self._handle_chat()
@@ -363,6 +380,148 @@ class GatewayHandler(BaseHTTPRequestHandler):
         if path == "/api/v1/audit":
             self._handle_audit_list(request_id, actor)
             return
+        if path == "/api/v1/usage":
+            self._handle_usage(request_id, actor)
+            return
+        if path == "/api/v1/budgets":
+            self._admin_write_audit(request_id, actor, "/api/v1/budgets", 200, "allowed", None)
+            self._send_platform_json(200, {"object": "list", "data": self.cfg.budgets}, request_id)
+            return
+
+    def _handle_usage(self, request_id: str, actor: str) -> None:
+        if self.cfg.audit is None:
+            self._admin_error(503, "audit_unavailable", "The audit log is not configured.", request_id, "server_error")
+            return
+        query = self.path.split("?", 1)[1] if "?" in self.path else ""
+        params = urllib.parse.parse_qs(query)
+        group_by = (params.get("group_by") or ["model"])[0]
+        if group_by not in ("model", "user", "workspace"):
+            self._admin_error(400, "invalid_request", "group_by must be model, user or workspace.", request_id)
+            return
+
+        def parse_bound(value: str | None, end: bool = False) -> float | None:
+            if not value:
+                return None
+            try:
+                return float(value)
+            except ValueError:
+                pass
+            iso = value + ("T23:59:59Z" if end and len(value) == 10 else ("T00:00:00Z" if len(value) == 10 else ""))
+            return admin.parse_ts(iso)
+
+        from_ts = parse_bound((params.get("from") or [None])[0])
+        to_ts = parse_bound((params.get("to") or [None])[0], end=True)
+        rows = self.cfg.audit.read_rows()
+        summary = admin.usage_summary(rows, group_by=group_by, from_ts=from_ts, to_ts=to_ts)
+        self._admin_write_audit(request_id, actor, "/api/v1/usage", 200, "allowed", None)
+        self._send_platform_json(200, summary, request_id)
+
+    def _budget_fields(self, body: dict[str, Any], partial: bool = False) -> tuple[dict[str, Any] | None, str | None]:
+        out: dict[str, Any] = {}
+        if not partial or "scope" in body:
+            scope = str(body.get("scope") or "workspace")
+            if scope not in ("org", "workspace", "member", "agent"):
+                return None, "scope must be org, workspace, member or agent."
+            out["scope"] = scope
+        if not partial or "scope_id" in body:
+            out["scope_id"] = str(body.get("scope_id") or "*")
+        if not partial or "period" in body:
+            period = str(body.get("period") or "monthly")
+            if period not in ("weekly", "monthly", "yearly"):
+                return None, "period must be weekly, monthly or yearly."
+            out["period"] = period
+        if not partial or "metric" in body:
+            metric = str(body.get("metric") or "tokens")
+            if metric not in ("usd", "tokens"):
+                return None, "metric must be usd or tokens."
+            out["metric"] = metric
+        if not partial or "limit" in body:
+            limit = body.get("limit")
+            if not isinstance(limit, (int, float)) or limit <= 0:
+                return None, "limit must be a positive number."
+            out["limit"] = limit
+        if not partial or "action_at_limit" in body:
+            action = str(body.get("action_at_limit") or "block")
+            if action not in ("block", "alert"):
+                return None, "action_at_limit must be block or alert."
+            out["action_at_limit"] = action
+        if not partial or "alerts" in body:
+            alerts = body.get("alerts")
+            if alerts is None:
+                out["alerts"] = [80, 90, 95, 100]
+            elif isinstance(alerts, list) and all(isinstance(a, (int, float)) for a in alerts):
+                out["alerts"] = alerts
+            else:
+                return None, "alerts must be a list of numbers."
+        if not partial or "enabled" in body:
+            out["enabled"] = bool(body.get("enabled", True))
+        if not partial or "timezone" in body:
+            out["timezone"] = str(body.get("timezone") or "Asia/Dubai")
+        return out, None
+
+    def _handle_budget_create(self) -> None:
+        request_id = "req_" + secrets.token_hex(8)
+        actor, ok = self._admin_guard(request_id)
+        if not ok:
+            return
+        body, err = self._read_json()
+        if err == "payload_too_large":
+            self._admin_error(413, "payload_too_large", "Request body is too large.", request_id)
+            return
+        if err or not isinstance(body, dict):
+            self._admin_error(400, "invalid_json", "Request body must be a JSON object.", request_id)
+            return
+        fields, problem = self._budget_fields(body)
+        if problem or fields is None:
+            self._admin_error(400, "invalid_request", problem or "Invalid budget.", request_id)
+            return
+        budget = {"id": "bdg_" + secrets.token_hex(6), **fields}
+        self.cfg.budgets.append(budget)
+        self._admin_write_audit(request_id, actor, "/api/v1/budgets", 201, "allowed", None,
+                                extra={"budget_id": budget["id"]})
+        self._send_platform_json(201, budget, request_id)
+
+    def _find_budget(self, budget_id: str) -> dict[str, Any] | None:
+        for b in self.cfg.budgets:
+            if b.get("id") == budget_id:
+                return b
+        return None
+
+    def _handle_budget_patch(self, path: str) -> None:
+        request_id = "req_" + secrets.token_hex(8)
+        actor, ok = self._admin_guard(request_id)
+        if not ok:
+            return
+        budget_id = path[len("/api/v1/budgets/"):]
+        budget = self._find_budget(budget_id)
+        if budget is None:
+            self._admin_error(404, "not_found", "The budget was not found.", request_id, "not_found_error")
+            return
+        body, err = self._read_json()
+        if err or not isinstance(body, dict):
+            self._admin_error(400, "invalid_json", "Request body must be a JSON object.", request_id)
+            return
+        fields, problem = self._budget_fields(body, partial=True)
+        if problem or fields is None:
+            self._admin_error(400, "invalid_request", problem or "Invalid budget.", request_id)
+            return
+        budget.update(fields)
+        self._admin_write_audit(request_id, actor, path, 200, "allowed", None, extra={"budget_id": budget_id})
+        self._send_platform_json(200, budget, request_id)
+
+    def _handle_budget_delete(self, path: str) -> None:
+        request_id = "req_" + secrets.token_hex(8)
+        actor, ok = self._admin_guard(request_id)
+        if not ok:
+            return
+        budget_id = path[len("/api/v1/budgets/"):]
+        budget = self._find_budget(budget_id)
+        if budget is None:
+            self._admin_error(404, "not_found", "The budget was not found.", request_id, "not_found_error")
+            return
+        self.cfg.budgets.remove(budget)
+        self._admin_write_audit(request_id, actor, path, 200, "allowed", None, extra={"budget_id": budget_id})
+        self._send_platform_json(200, {"id": budget_id, "object": "budget", "deleted": True}, request_id)
 
     def _handle_audit_list(self, request_id: str, actor: str) -> None:
         if self.cfg.audit is None:
@@ -671,6 +830,9 @@ class GatewayHandler(BaseHTTPRequestHandler):
         if cfg.detect is None:
             self._audit(cfg, request_id, actor, conversation_id, model, None, 503, "failed", "detection_unavailable", started, {}, path=path)
             self._send_json(503, _error_body("detection_unavailable", "Anonymisation is not available. The request was stopped.", "server_error"), base_headers)
+            return
+
+        if not self._enforce_limits(cfg, request_id, actor, conversation_id, model, started, path, base_headers):
             return
 
         # 1) Mask every model-visible string: message content, tool descriptions.
@@ -1223,6 +1385,43 @@ class GatewayHandler(BaseHTTPRequestHandler):
                         "outbound_answer" if outbound_blocked else "inbound_prompt", route_to_model),
                     path=path)
         self._send_json(200, response, headers)
+
+    def _enforce_limits(self, cfg: GatewayConfig, request_id: str, actor: str,
+                        conversation_id: str, model: str, started: float, path: str,
+                        base_headers: dict[str, str]) -> bool:
+        """Rate limit per API key and budget cap. Sends 429 and returns False on stop."""
+        now = time.time()
+        if cfg.rate_limit_rpm > 0:
+            window = [t for t in cfg.rate_buckets.get(actor, []) if now - t < 60.0]
+            if len(window) >= cfg.rate_limit_rpm:
+                retry_after = max(1, int(60 - (now - window[0])))
+                cfg.rate_buckets[actor] = window
+                self._audit(cfg, request_id, actor, conversation_id, model, None, 429, "blocked",
+                            "rate_limit_exceeded", started, {}, path=path)
+                headers = dict(base_headers)
+                headers["Retry-After"] = str(retry_after)
+                headers["X-RateLimit-Limit"] = str(cfg.rate_limit_rpm)
+                headers["X-RateLimit-Remaining"] = "0"
+                headers["X-RateLimit-Reset"] = str(retry_after)
+                self._send_json(429, _error_body("rate_limit_exceeded", "Too many requests. Try again later.",
+                                                 "rate_limit_error"), headers)
+                return False
+            window.append(now)
+            cfg.rate_buckets[actor] = window
+        budget = admin.applicable_budget(cfg.budgets, actor, cfg.workspace_id)
+        if budget and budget.get("action_at_limit") == "block" and cfg.audit is not None:
+            spend = admin.budget_spend(cfg.audit.read_rows(), budget, cfg.workspace_id, now)
+            if spend >= float(budget.get("limit") or 0):
+                self._audit(cfg, request_id, actor, conversation_id, model, None, 429, "blocked",
+                            "budget_exceeded", started, {}, path=path,
+                            extra={"budget_id": budget.get("id")})
+                headers = dict(base_headers)
+                headers["Retry-After"] = str(max(1, int(admin.period_start(str(budget.get("period") or "monthly"), now) + 30 * 86400 - now)))
+                body = _error_body("budget_exceeded", f"Budget limit reached for budget {budget.get('id')}.", "rate_limit_error")
+                body["error"]["budget_id"] = budget.get("id")
+                self._send_json(429, body, headers)
+                return False
+        return True
 
     def _store_response(self, response_id: str, actor: str, payload: dict[str, Any]) -> None:
         stored = dict(payload)

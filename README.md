@@ -15,12 +15,12 @@ English · [العربية](README.ar.md) · [Docs](docs/PLAN.md) · [Goal](GOAL
 
 </div>
 
-> **Status: early MVP core.** The detection service, the OpenAI-compatible gateway,
-> guardrails probes, a minimal EN/AR web chat page and the audit log are in this repo
-> and tested locally (74 tests). Everything else marked **Planned** below is not built
-> yet — we never show a demo or a command that does not work today.
-> The Docker Compose build has not been run in our dev environment yet; the Python
-> start commands in Quickstart are tested.
+> **Status: v0.1.0 MVP core.** The detection service (rules + local English NER),
+> the OpenAI-compatible gateway, guardrails probes, a minimal English web chat page,
+> the admin API and the audit log are in this repo and tested locally (84 tests).
+> Everything else marked **Planned** below is not built yet — we never show a demo or
+> a command that does not work today. The Docker Compose build and live Postgres
+> tests have not been run yet; the Python start commands in Quickstart are tested.
 
 <!-- DEMO: replace this block with a real 20-40s GIF/video of the MVP the moment it runs.
      Rule: never fake a screenshot. See docs/GROWTH_PLAYBOOK.md Rule 1. -->
@@ -49,7 +49,7 @@ run, audit, and integrate** — on their own server, in their own country, with 
 | Policy guardrails on every prompt | Yes | **Yes (core, v1)** |
 | Bring your own model / API key | Yes | **Yes** |
 | OpenAI-compatible API + MCP | Partial | **Yes (core, v1)** |
-| Arabic + English first-class | Yes | **Yes (core, v1)** |
+| English first-class | Yes | **Yes (core, v1)**; Arabic planned |
 
 ## Features
 
@@ -57,14 +57,14 @@ Status is honest. **Planned** means designed in [`GOAL.md`](GOAL.md), not built 
 
 | Feature | Status |
 |---|---|
-| PII anonymization — detect, mask to `<PERSON_1>`, restore in reply, fail-closed | **MVP core, partial**: rules for IDs/IBAN/cards/phones/emails/TRN/keys/IP (EN/AR samples), heuristic names, per-chat map; no NER model yet |
+| PII anonymization — detect, mask to `<PERSON_1>`, restore in reply, fail-closed | **MVP core**: rules for IDs/IBAN/cards/phones/emails/TRN/keys/IP, local English NER (spaCy `en_core_web_sm`) plus heuristic names, per-chat map, Postgres map encryption |
 | Security guardrails — plain-language policy probes, block or reroute | Shipped (MVP core) |
-| Multi-model gateway — OpenAI-compatible `/v1/chat/completions`, `/v1/responses` + `/v1/models`; echo provider + one OpenAI-compatible upstream | **MVP core, partial**: streaming (SSE) and stored responses; no Anthropic/Google adapters, Auto mode, rate limits or budgets yet |
-| Admin — workspaces, roles, SSO, usage/cost, budgets, audit log to SIEM | **MVP core, partial**: roles, access matrix, audit query and JSON/CSV export with admin keys; no login/SSO, usage views, budgets or SIEM yet |
-| OpenAI-compatible API (`/v1/chat/completions`, `/v1/responses`) | **MVP core**: chat completions, responses, streaming, stored responses, models list; platform `/api/v1` partial (audit, roles, access matrix) |
+| Multi-model gateway — `/v1/chat/completions`, `/v1/responses` + `/v1/models`; echo, OpenAI-compatible, Anthropic and Google adapters | **MVP core, partial**: streaming (SSE), stored responses, per-key rate limits, token budgets; no Auto mode model choice or USD pricing yet |
+| Admin — workspaces, roles, SSO, usage/cost, budgets, audit log to SIEM | **MVP core, partial**: roles, access matrix, audit query and JSON/CSV export, usage summary, token budgets with admin keys; no login/SSO, cost pricing, alert thresholds or SIEM export yet |
+| OpenAI-compatible API (`/v1/chat/completions`, `/v1/responses`) | **MVP core**: chat completions, responses, streaming, stored responses, models list; platform `/api/v1` partial (audit, roles, access matrix, usage, budgets) |
 | Knowledge base (RAG) with citations | Planned (phase 2) |
 | Connectors (MCP servers, OpenAPI import, native tools) + approval before writes | Planned (phase 2) |
-| Tests from SPEC examples | **MVP core**: 74 tests pass (`python -m unittest discover -s tests`) |
+| Tests from SPEC examples | **MVP core**: 84 tests pass (`python -m unittest discover -s tests`; 4 live Postgres tests skipped without a database) |
 | Agents on schedule / webhook / event, with human approvals | Planned (phase 2) |
 | Meeting assistant — record, transcribe, summarise, action items | Planned (phase 3) |
 | Deployment — Docker one-server, Kubernetes/Helm, air-gapped, hybrid | Planned (MVP → phase 3) |
@@ -160,8 +160,14 @@ curl -s -X POST http://127.0.0.1:8080/api/v1/audit/exports \
   -d '{"format":"csv"}'
 ```
 
-Optional: set `ONDS_UPSTREAM_URL`, `ONDS_UPSTREAM_KEY` and `ONDS_UPSTREAM_MODEL`
-to proxy masked messages to any OpenAI-compatible endpoint instead of `echo`.
+Optional providers: set `ONDS_UPSTREAM_URL`, `ONDS_UPSTREAM_KEY` and
+`ONDS_UPSTREAM_MODEL` to proxy masked messages to an OpenAI-compatible endpoint.
+Set `ONDS_PROVIDER=anthropic` or `ONDS_PROVIDER=google` for those APIs (the same
+`ONDS_UPSTREAM_KEY` or `ANTHROPIC_API_KEY` / `GOOGLE_API_KEY` is used). Leave all
+empty to use the built-in `echo` provider.
+
+Optional limits and admin: `ONDS_RATE_LIMIT_RPM` (requests per minute per key,
+`0` = off) and `ONDS_ADMIN_KEYS` (comma-separated admin keys).
 
 Run the tests:
 
@@ -181,7 +187,7 @@ Read the full plan and research:
 
 - [ ] **Phase 0** — REA tool setup, name/licence final check *(REA set up and verified; manual GitHub UI steps pending)*
 - [ ] **Phase 1** — Feature SPECs from observed public behaviour *(anonymization, guardrails, model gateway + chat, admin/RBAC/audit, connectors + MCP, 10 SPEC documents covering 9 prompt areas done: anonymization, guardrails, models + chat, admin/RBAC/audit, connectors + MCP, agents, meetings, deployment, API; MVP core started)*
-- [~] **Phase 2 (MVP)** — in progress: detection + gateway + guardrails probes (allow/block/reroute) + audit log + tests + compose file done; next: web chat, admin, Postgres, Docker build check
+- [x] **Phase 2 (MVP core)** — v0.1.0: detection + local English NER, gateway (chat, responses, streaming, echo/OpenAI-compatible/Anthropic/Google), guardrails probes, English web chat page, admin API (roles, access matrix, audit query/export, usage, budgets, rate limits), Postgres maps encrypted at rest, audit log, tests. Still planned: SSO, SIEM export, USD pricing, live Docker/Postgres verification, demo GIF
 - [ ] **Phase 3** — knowledge base, connectors, agents with approvals
 - [ ] **Phase 4** — meetings, clients, Helm/Kubernetes, air-gapped hardening
 - [ ] **Phase 5** — vibe-coding agent, native apps, more connectors

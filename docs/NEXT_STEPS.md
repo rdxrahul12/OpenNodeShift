@@ -18,9 +18,13 @@ Companion to [`PLAN.md`](PLAN.md), [`GROWTH_PLAYBOOK.md`](GROWTH_PLAYBOOK.md) an
    private vulnerability reporting. Manual steps in the GitHub web UI.
 5. [ ] **Close open SPEC gaps with public research** — variances are recorded in the SPECs;
    Manus import format and the "permission-respecting sync" wording still need re-checking.
-6. [x] **Arabic README and Arabic UI strings plan** — `README.ar.md` added.
-   UI strings plan is still open (no web UI yet).
-7. [ ] **Record a 20–40 s demo GIF from the real MVP** — growth rule. Blocked on web chat UI.
+6. [x] **English web chat UI + React studio** — chat page at `/` (English only);
+   `apps/studio` node editor scaffold added. Arabic UI is not planned for now.
+7. [ ] **Record a 20–40 s demo GIF from the real MVP** — growth rule. The UI is
+   running; the recording and the clean Docker quickstart check are still open.
+11. [x] **Phase 2 code completion (v0.1.0)** — local English NER, Anthropic/Google
+    adapters, rate limits, usage summary, token budgets, admin API, streaming and
+    `/v1/responses`. Live Docker/Postgres checks and the demo GIF remain open.
 8. [x] **Add SPEC-derived tests to the repo** — 33 tests in `tests/` pass (SPEC examples).
 9. [x] **Run P11 (feature audit sweep)** — report: `docs/AUDIT_SWEEP.md`.
 10. [x] **Run P12 (licence and branding guard)** — report: `docs/LICENCE_BRANDING_GUARD.md`.

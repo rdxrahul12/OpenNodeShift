@@ -12,6 +12,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from onds_gateway.audit import AuditLog, UsageMeter  # noqa: E402
 from onds_gateway.detect_client import DetectClient  # noqa: E402
 from onds_gateway.guardrails_client import GuardrailClient  # noqa: E402
+from onds_gateway.adapters import AnthropicProvider, GoogleProvider  # noqa: E402
 from onds_gateway.providers import EchoProvider, OpenAICompatProvider  # noqa: E402
 from onds_gateway.server import GatewayConfig, make_server  # noqa: E402
 
@@ -25,14 +26,30 @@ def build_config() -> GatewayConfig:
         or os.environ.get("DATABASE_URL")
     )
     upstream_url = os.environ.get("ONDS_UPSTREAM_URL", "").strip()
+    upstream_key = os.environ.get("ONDS_UPSTREAM_KEY", "")
+    upstream_model = os.environ.get("ONDS_UPSTREAM_MODEL", "") or "auto"
+    provider_name = os.environ.get("ONDS_PROVIDER", "").strip().lower()
     echo_model = os.environ.get("ONDS_ECHO_MODEL", "opend-echo")
-    if upstream_url:
+    model_map = {"auto": upstream_model}
+    if provider_name == "anthropic":
+        provider = AnthropicProvider(
+            api_key=upstream_key or os.environ.get("ANTHROPIC_API_KEY", ""),
+            base_url=upstream_url or "https://api.anthropic.com/v1",
+            model_map=model_map,
+        )
+        default_models = "auto"
+    elif provider_name == "google":
+        provider = GoogleProvider(
+            api_key=upstream_key or os.environ.get("GOOGLE_API_KEY", ""),
+            base_url=upstream_url or "https://generativelanguage.googleapis.com/v1beta",
+            model_map=model_map,
+        )
+        default_models = "auto"
+    elif upstream_url:
         provider = OpenAICompatProvider(
             base_url=upstream_url,
-            api_key=os.environ.get("ONDS_UPSTREAM_KEY", ""),
-            model_map={
-                "auto": os.environ.get("ONDS_UPSTREAM_MODEL", "auto"),
-            },
+            api_key=upstream_key,
+            model_map=model_map,
         )
         default_models = "auto"
     else:
@@ -59,6 +76,7 @@ def build_config() -> GatewayConfig:
         guard_fail_mode=os.environ.get("ONDS_GUARD_FAIL_MODE", "closed"),
         outbound_screening=os.environ.get("ONDS_OUTBOUND_SCREENING", "").lower() in ("1", "true", "yes"),
         route_stickiness=os.environ.get("ONDS_ROUTE_STICKINESS", "1").lower() in ("1", "true", "yes"),
+        rate_limit_rpm=int(os.environ.get("ONDS_RATE_LIMIT_RPM", "0") or 0),
     )
 
 
