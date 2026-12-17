@@ -1,39 +1,9 @@
 // OpenNodeShift — web chat UI (AGPL-3.0-or-later)
-// Minimal EN/AR chat screen. Talks to the OpenAI-compatible gateway.
+// Minimal English chat screen. Talks to the OpenAI-compatible gateway.
 (function () {
   "use strict";
 
-  var STRINGS = {
-    en: {
-      settings: "Settings",
-      apiKey: "API key",
-      model: "Model",
-      save: "Save",
-      send: "Send",
-      placeholder: "Write a message...",
-      hint: "Personal data is masked before any model sees it. The real values are restored in the reply.",
-      langButton: "العربية",
-      needKey: "Add your API key in Settings first.",
-      loading: "Thinking...",
-      networkError: "Could not reach the gateway.",
-    },
-    ar: {
-      settings: "الإعدادات",
-      apiKey: "مفتاح API",
-      model: "النموذج",
-      save: "حفظ",
-      send: "إرسال",
-      placeholder: "اكتب رسالة...",
-      hint: "تُخفى البيانات الشخصية قبل أن يراها أي نموذج. وتُستعاد القيم الحقيقية في الرد.",
-      langButton: "English",
-      needKey: "أضف مفتاح API في الإعدادات أولاً.",
-      loading: "جارٍ التفكير...",
-      networkError: "تعذّر الوصول إلى البوابة.",
-    },
-  };
-
   var state = {
-    lang: localStorage.getItem("onds_lang") || "en",
     apiKey: localStorage.getItem("onds_api_key") || "",
     model: localStorage.getItem("onds_model") || "auto",
     conversationId: "web-" + Math.random().toString(36).slice(2, 12),
@@ -48,32 +18,11 @@
     send: document.getElementById("send"),
     settings: document.getElementById("settings"),
     settingsBtn: document.getElementById("settings-btn"),
-    langBtn: document.getElementById("lang-btn"),
     apiKey: document.getElementById("api-key"),
     model: document.getElementById("model"),
     saveBtn: document.getElementById("save-btn"),
     settingsError: document.getElementById("settings-error"),
   };
-
-  function t(key) {
-    return STRINGS[state.lang][key] || key;
-  }
-
-  function applyLanguage() {
-    document.documentElement.lang = state.lang;
-    document.documentElement.dir = state.lang === "ar" ? "rtl" : "ltr";
-    els.langBtn.textContent = t("langButton");
-    els.settingsBtn.textContent = t("settings");
-    els.input.placeholder = t("placeholder");
-    els.saveBtn.textContent = t("save");
-    els.send.textContent = t("send");
-    document.querySelectorAll("[data-i18n]").forEach(function (node) {
-      node.textContent = t(node.getAttribute("data-i18n"));
-    });
-    document.querySelectorAll("[data-i18n-placeholder]").forEach(function (node) {
-      node.placeholder = t(node.getAttribute("data-i18n-placeholder"));
-    });
-  }
 
   function addMessage(role, text) {
     var div = document.createElement("div");
@@ -122,14 +71,14 @@
       .catch(function () {
         els.model.innerHTML = '<option value="auto">auto</option>';
         els.model.value = "auto";
-        showSettingsError(t("networkError"));
+        showSettingsError("Could not reach the gateway.");
       });
   }
 
   function sendMessage(text) {
     if (state.busy) return;
     if (!state.apiKey) {
-      addMessage("error", t("needKey"));
+      addMessage("error", "Add your API key in Settings first.");
       els.settings.classList.remove("hidden");
       return;
     }
@@ -137,7 +86,7 @@
     els.send.disabled = true;
     addMessage("user", text);
     state.messages.push({ role: "user", content: text });
-    var pending = addMessage("assistant", t("loading"));
+    var pending = addMessage("assistant", "Thinking...");
 
     fetch("/v1/chat/completions", {
       method: "POST",
@@ -172,7 +121,7 @@
       .catch(function () {
         pending.remove();
         state.messages.pop();
-        addMessage("error", t("networkError"));
+        addMessage("error", "Could not reach the gateway.");
       })
       .finally(function () {
         state.busy = false;
@@ -200,12 +149,6 @@
     els.settings.classList.toggle("hidden");
   });
 
-  els.langBtn.addEventListener("click", function () {
-    state.lang = state.lang === "en" ? "ar" : "en";
-    localStorage.setItem("onds_lang", state.lang);
-    applyLanguage();
-  });
-
   els.saveBtn.addEventListener("click", function () {
     state.apiKey = els.apiKey.value.trim();
     state.model = els.model.value || "auto";
@@ -216,7 +159,6 @@
     els.settings.classList.add("hidden");
   });
 
-  applyLanguage();
   els.apiKey.value = state.apiKey;
   loadModels();
 })();

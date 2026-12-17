@@ -68,7 +68,7 @@ Status is honest. **Planned** means designed in [`GOAL.md`](GOAL.md), not built 
 | Agents on schedule / webhook / event, with human approvals | Planned (phase 2) |
 | Meeting assistant — record, transcribe, summarise, action items | Planned (phase 3) |
 | Deployment — Docker one-server, Kubernetes/Helm, air-gapped, hybrid | Planned (MVP → phase 3) |
-| Web app (EN/AR, full RTL) | **MVP core, minimal**: chat page at `http://127.0.0.1:8080/` with EN/AR toggle and RTL. No admin screens yet |
+| Web app | **MVP core, minimal**: English chat page at `http://127.0.0.1:8080/`. No admin screens yet |
 | Desktop / mobile apps, chat bots, browser extension | Planned (later) |
 | Audit log — one row per request, counts and hashes only, no raw PII | **MVP core** (JSON lines file) |
 
@@ -134,8 +134,7 @@ curl -s http://127.0.0.1:8080/v1/chat/completions \
   and never calls the provider (fail closed).
 
 Open the chat page in a browser: <http://127.0.0.1:8080/>. Click **Settings**,
-paste your API key (`ONDS_API_KEYS`), pick a model and send a message. Use the
-top-right button to switch between English and Arabic (RTL).
+paste your API key (`ONDS_API_KEYS`), pick a model and send a message.
 
 Streaming and the Responses API work the same way:
 

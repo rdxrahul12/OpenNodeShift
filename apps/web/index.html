@@ -11,31 +11,30 @@
   <header class="topbar">
     <div class="brand">OpenNodeShift</div>
     <div class="controls">
-      <button id="lang-btn" type="button" class="ghost">العربية</button>
-      <button id="settings-btn" type="button" class="ghost" data-i18n="settings">Settings</button>
+      <button id="settings-btn" type="button" class="ghost">Settings</button>
     </div>
   </header>
 
   <section id="settings" class="settings hidden">
     <label class="field">
-      <span data-i18n="apiKey">API key</span>
+      <span>API key</span>
       <input id="api-key" type="password" autocomplete="off" placeholder="onds_sk_...">
     </label>
     <label class="field">
-      <span data-i18n="model">Model</span>
+      <span>Model</span>
       <select id="model"></select>
     </label>
-    <button id="save-btn" type="button" data-i18n="save">Save</button>
+    <button id="save-btn" type="button">Save</button>
     <p id="settings-error" class="error hidden"></p>
   </section>
 
   <main id="chat" class="chat" aria-live="polite"></main>
 
   <footer class="composer">
-    <p class="hint" data-i18n="hint">Personal data is masked before any model sees it. The real values are restored in the reply.</p>
+    <p class="hint">Personal data is masked before any model sees it. The real values are restored in the reply.</p>
     <form id="form">
-      <textarea id="input" rows="2" data-i18n-placeholder="placeholder" placeholder="Write a message..."></textarea>
-      <button id="send" type="submit" data-i18n="send">Send</button>
+      <textarea id="input" rows="2" placeholder="Write a message..."></textarea>
+      <button id="send" type="submit">Send</button>
     </form>
   </footer>
 
