@@ -18,6 +18,7 @@ from onds_gateway.server import GatewayConfig, make_server  # noqa: E402
 
 def build_config() -> GatewayConfig:
     keys = [k.strip() for k in os.environ.get("ONDS_API_KEYS", "").split(",") if k.strip()]
+    admin_keys = [k.strip() for k in os.environ.get("ONDS_ADMIN_KEYS", "").split(",") if k.strip()]
     db_url = (
         os.environ.get("ONDS_DATABASE_URL")
         or os.environ.get("ONDS_POSTGRES_URL")
@@ -38,7 +39,14 @@ def build_config() -> GatewayConfig:
         provider = EchoProvider()
         default_models = "auto," + echo_model
     models = [m.strip() for m in os.environ.get("ONDS_MODELS", default_models).split(",") if m.strip()]
+    web_dir = os.environ.get("ONDS_WEB_DIR", "").strip()
+    if not web_dir:
+        root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+        default_web = os.path.join(root, "apps", "web")
+        web_dir = default_web if os.path.isdir(default_web) else ""
     return GatewayConfig(
+        web_dir=web_dir or None,
+        admin_keys=admin_keys,
         api_keys=keys,
         allowed_models=models,
         detect=DetectClient(os.environ.get("ONDS_DETECT_URL", "http://127.0.0.1:8010")),

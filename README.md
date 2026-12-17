@@ -15,9 +15,10 @@ English · [العربية](README.ar.md) · [Docs](docs/PLAN.md) · [Goal](GOAL
 
 </div>
 
-> **Status: early MVP core.** The detection service, the OpenAI-compatible gateway and the
-> audit log are in `services/` and tested locally (33 tests). Everything else marked
-> **Planned** below is not built yet — we never show a demo or a command that does not work today.
+> **Status: early MVP core.** The detection service, the OpenAI-compatible gateway,
+> guardrails probes, a minimal EN/AR web chat page and the audit log are in this repo
+> and tested locally (67 tests). Everything else marked **Planned** below is not built
+> yet — we never show a demo or a command that does not work today.
 > The Docker Compose build has not been run in our dev environment yet; the Python
 > start commands in Quickstart are tested.
 
@@ -59,15 +60,15 @@ Status is honest. **Planned** means designed in [`GOAL.md`](GOAL.md), not built 
 | PII anonymization — detect, mask to `<PERSON_1>`, restore in reply, fail-closed | **MVP core, partial**: rules for IDs/IBAN/cards/phones/emails/TRN/keys/IP (EN/AR samples), heuristic names, per-chat map; no NER model yet |
 | Security guardrails — plain-language policy probes, block or reroute | Shipped (MVP core) |
 | Multi-model gateway — OpenAI-compatible `/v1/chat/completions` + `/v1/models`; echo provider + one OpenAI-compatible upstream | **MVP core, partial**: non-streaming chat, no `/v1/responses` yet |
-| Admin — workspaces, roles, SSO, usage/cost, budgets, audit log to SIEM | Planned (MVP core) |
-| OpenAI-compatible API (`/v1/chat/completions`, `/v1/responses`) | Planned (MVP core) |
+| Admin — workspaces, roles, SSO, usage/cost, budgets, audit log to SIEM | **MVP core, partial**: roles, access matrix, audit query and JSON/CSV export with admin keys; no login/SSO, usage views, budgets or SIEM yet |
+| OpenAI-compatible API (`/v1/chat/completions`, `/v1/responses`) | **MVP core, partial**: `/v1/chat/completions` and `/v1/models`; `/v1/responses` and streaming planned |
 | Knowledge base (RAG) with citations | Planned (phase 2) |
 | Connectors (MCP servers, OpenAPI import, native tools) + approval before writes | Planned (phase 2) |
 | Tests from SPEC examples | **MVP core**: 33 tests pass (`python -m unittest discover -s tests`) |
 | Agents on schedule / webhook / event, with human approvals | Planned (phase 2) |
 | Meeting assistant — record, transcribe, summarise, action items | Planned (phase 3) |
 | Deployment — Docker one-server, Kubernetes/Helm, air-gapped, hybrid | Planned (MVP → phase 3) |
-| Web app (EN/AR, full RTL) | Planned (MVP core) |
+| Web app (EN/AR, full RTL) | **MVP core, minimal**: chat page at `http://127.0.0.1:8080/` with EN/AR toggle and RTL. No admin screens yet |
 | Desktop / mobile apps, chat bots, browser extension | Planned (later) |
 | Audit log — one row per request, counts and hashes only, no raw PII | **MVP core** (JSON lines file) |
 
@@ -131,6 +132,20 @@ curl -s http://127.0.0.1:8080/v1/chat/completions \
 - `audit.jsonl` gets counts by type only — no raw values, no request text.
 - If the detection service is down, the gateway returns `503 detection_unavailable`
   and never calls the provider (fail closed).
+
+Open the chat page in a browser: <http://127.0.0.1:8080/>. Click **Settings**,
+paste your API key (`ONDS_API_KEYS`), pick a model and send a message. Use the
+top-right button to switch between English and Arabic (RTL).
+
+Optional admin API: set `ONDS_ADMIN_KEYS` to a separate key, then:
+
+```bash
+curl -s http://127.0.0.1:8080/api/v1/roles -H "Authorization: Bearer onds_admin_dev_change_me"
+curl -s "http://127.0.0.1:8080/api/v1/audit?limit=10" -H "Authorization: Bearer onds_admin_dev_change_me"
+curl -s -X POST http://127.0.0.1:8080/api/v1/audit/exports \
+  -H "Authorization: Bearer onds_admin_dev_change_me" -H "Content-Type: application/json" \
+  -d '{"format":"csv"}'
+```
 
 Optional: set `ONDS_UPSTREAM_URL`, `ONDS_UPSTREAM_KEY` and `ONDS_UPSTREAM_MODEL`
 to proxy masked messages to any OpenAI-compatible endpoint instead of `echo`.

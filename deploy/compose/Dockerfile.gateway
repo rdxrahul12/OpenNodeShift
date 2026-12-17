@@ -3,9 +3,10 @@ FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0
 WORKDIR /app
 RUN pip install --no-cache-dir "psycopg[binary]==3.2.4"
 COPY services/gateway /app/services/gateway
+COPY apps/web /app/apps/web
 
 RUN useradd --create-home --uid 10001 onds && mkdir -p /data && chown onds:onds /data
 USER onds
 EXPOSE 8080
-ENV ONDS_GATEWAY_HOST=0.0.0.0 ONDS_GATEWAY_PORT=8080 ONDS_AUDIT_LOG=/data/audit.jsonl
+ENV ONDS_GATEWAY_HOST=0.0.0.0 ONDS_GATEWAY_PORT=8080 ONDS_AUDIT_LOG=/data/audit.jsonl ONDS_WEB_DIR=/app/apps/web
 CMD ["python", "/app/services/gateway/app.py"]

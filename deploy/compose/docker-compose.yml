@@ -80,6 +80,7 @@ services:
       ONDS_DETECT_URL: "http://detect:8010"
       ONDS_GUARDRAILS_URL: "http://guardrails:8020"
       ONDS_API_KEYS: "${ONDS_API_KEYS:?set ONDS_API_KEYS in .env}"
+      ONDS_ADMIN_KEYS: "${ONDS_ADMIN_KEYS:-}"
       ONDS_MODELS: "${ONDS_MODELS:-auto,opend-echo}"
       ONDS_AUDIT_LOG: "/data/audit.jsonl"
       ONDS_UPSTREAM_URL: "${ONDS_UPSTREAM_URL:-}"

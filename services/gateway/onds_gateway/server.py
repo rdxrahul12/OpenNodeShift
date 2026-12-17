@@ -11,15 +11,18 @@ called with raw text.
 from __future__ import annotations
 
 import json
+import os
 import secrets
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
+from . import admin
 from .audit import AuditLog, key_id, masked_hash
 from .detect_client import DetectClient, DetectError
 from .guardrails_client import GuardrailClient, GuardrailError
@@ -47,6 +50,9 @@ class GatewayConfig:
     outbound_screening: bool = False
     route_stickiness: bool = True
     conversation_routes: dict[str, str] = field(default_factory=dict)
+    web_dir: str | None = None
+    admin_keys: list[str] = field(default_factory=list)
+    audit_exports: dict[str, dict[str, Any]] = field(default_factory=dict)
 
 
 def _error_body(code: str, message: str, err_type: str = "invalid_request_error",
@@ -99,8 +105,59 @@ class GatewayHandler(BaseHTTPRequestHandler):
                 return token
         return None
 
+    def _authenticate_admin(self) -> str | None:
+        auth = self.headers.get("Authorization") or ""
+        if not auth.startswith("Bearer "):
+            return None
+        token = auth[7:].strip()
+        if not token:
+            return None
+        for k in self.cfg.admin_keys:
+            if secrets.compare_digest(token, k):
+                return token
+        return None
+
+    def _send_platform_json(self, code: int, payload: dict, request_id: str,
+                            extra_headers: dict[str, str] | None = None) -> None:
+        body = dict(payload)
+        body.setdefault("request_id", request_id)
+        self._send_json(code, body, extra_headers)
+
+    def _admin_error(self, code: int, err_code: str, message: str, request_id: str,
+                     err_type: str = "invalid_request_error") -> None:
+        self._send_platform_json(code, _error_body(err_code, message, err_type), request_id)
+
+    def _serve_static(self, name: str, content_type: str) -> bool:
+        if not self.cfg.web_dir:
+            return False
+        full = os.path.join(self.cfg.web_dir, name)
+        if not os.path.isfile(full):
+            return False
+        with open(full, "rb") as fh:
+            body = fh.read()
+        self.send_response(200)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-cache")
+        self.end_headers()
+        self.wfile.write(body)
+        return True
+
     def do_GET(self):
         path = self.path.split("?")[0]
+        static = {
+            "/": ("index.html", "text/html; charset=utf-8"),
+            "/app.js": ("app.js", "application/javascript; charset=utf-8"),
+            "/styles.css": ("styles.css", "text/css; charset=utf-8"),
+        }
+        if path in static and self._serve_static(*static[path]):
+            return
+        if path.startswith("/api/v1/audit/exports/"):
+            self._handle_audit_export_download(path)
+            return
+        if path in ("/api/v1/audit", "/api/v1/roles", "/api/v1/access-matrix"):
+            self._handle_admin_get(path)
+            return
         if path == "/healthz":
             detect_ok = self.cfg.detect.health() if self.cfg.detect else False
             self._send_json(200, {
@@ -132,10 +189,168 @@ class GatewayHandler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         path = self.path.split("?")[0]
+        if path == "/api/v1/audit/exports":
+            self._handle_audit_export_create()
+            return
         if path != "/v1/chat/completions":
             self._send_json(404, _error_body("not_found", "Not found.", "not_found_error"))
             return
         self._handle_chat()
+
+    def _admin_guard(self, request_id: str) -> tuple[str | None, bool]:
+        """Return (admin actor, ok). Disabled when no admin keys are configured."""
+        if not self.cfg.admin_keys:
+            self._admin_error(403, "admin_disabled", "The admin API is not enabled. Set ONDS_ADMIN_KEYS.", request_id, "permission_denied")
+            return None, False
+        token = self._authenticate_admin()
+        if not token:
+            self._admin_write_audit(request_id, "anonymous", self.path.split("?")[0], 401, "denied", "invalid_api_key")
+            self._admin_error(401, "invalid_api_key", "Missing or invalid admin key.", request_id, "authentication_error")
+            return None, False
+        return key_id(token), True
+
+    def _admin_write_audit(self, request_id: str, actor: str, path: str, status: int,
+                           decision: str, reason_code: str | None,
+                           extra: dict[str, Any] | None = None) -> None:
+        if not self.cfg.audit:
+            return
+        row: dict[str, Any] = {
+            "request_id": request_id,
+            "actor": actor,
+            "workspace_id": self.cfg.workspace_id,
+            "path": path,
+            "status": status,
+            "decision": decision,
+            "reason_code": reason_code,
+            "category": "api",
+        }
+        if extra:
+            row.update(extra)
+        self.cfg.audit.write(row)
+
+    def _handle_admin_get(self, path: str) -> None:
+        request_id = "req_" + secrets.token_hex(8)
+        actor, ok = self._admin_guard(request_id)
+        if not ok:
+            return
+        if path == "/api/v1/roles":
+            self._send_platform_json(200, admin.roles_payload(), request_id)
+            return
+        if path == "/api/v1/access-matrix":
+            self._send_platform_json(200, admin.access_matrix_payload(), request_id)
+            return
+        if path == "/api/v1/audit":
+            self._handle_audit_list(request_id, actor)
+            return
+
+    def _handle_audit_list(self, request_id: str, actor: str) -> None:
+        if self.cfg.audit is None:
+            self._admin_error(503, "audit_unavailable", "The audit log is not configured.", request_id, "server_error")
+            return
+        query = self.path.split("?", 1)[1] if "?" in self.path else ""
+        params = urllib.parse.parse_qs(query)
+        try:
+            limit = int((params.get("limit") or ["50"])[0])
+            offset = int((params.get("cursor") or ["0"])[0])
+        except ValueError:
+            self._admin_error(400, "invalid_request", "limit and cursor must be integers.", request_id)
+            return
+        limit = max(1, min(limit, 100))
+        offset = max(0, offset)
+        rows = self.cfg.audit.read_rows()
+        actor_filter = (params.get("actor") or [None])[0]
+        workspace_filter = (params.get("workspace") or [None])[0]
+        decision_filter = (params.get("decision") or [None])[0]
+        from_filter = (params.get("from") or [None])[0]
+        to_filter = (params.get("to") or [None])[0]
+
+        def match(row: dict[str, Any]) -> bool:
+            if actor_filter and row.get("actor") != actor_filter:
+                return False
+            if workspace_filter and row.get("workspace_id") != workspace_filter:
+                return False
+            if decision_filter and row.get("decision") != decision_filter:
+                return False
+            ts = str(row.get("ts") or "")
+            if from_filter and ts and ts < from_filter:
+                return False
+            if to_filter and ts and ts > to_filter:
+                return False
+            return True
+
+        filtered = [r for r in rows if match(r)]
+        page = filtered[offset:offset + limit]
+        has_more = offset + limit < len(filtered)
+        self._admin_write_audit(request_id, actor, "/api/v1/audit", 200, "allowed", None)
+        self._send_platform_json(200, {
+            "object": "list",
+            "data": page,
+            "has_more": has_more,
+            "next_cursor": str(offset + limit) if has_more else None,
+        }, request_id)
+
+    def _handle_audit_export_create(self) -> None:
+        request_id = "req_" + secrets.token_hex(8)
+        actor, ok = self._admin_guard(request_id)
+        if not ok:
+            return
+        if self.cfg.audit is None:
+            self._admin_error(503, "audit_unavailable", "The audit log is not configured.", request_id, "server_error")
+            return
+        body, err = self._read_json()
+        if err == "payload_too_large":
+            self._admin_error(413, "payload_too_large", "Request body is too large.", request_id)
+            return
+        if err or not isinstance(body, dict):
+            body = {}
+        fmt = str(body.get("format") or "json").lower()
+        if fmt not in ("json", "csv"):
+            self._admin_error(400, "invalid_request", "format must be json or csv.", request_id)
+            return
+        rows = self.cfg.audit.read_rows()
+        export_id = admin.new_export_id()
+        export = {
+            "id": export_id,
+            "created_at": admin.export_created_at(),
+            "format": fmt,
+            "status": "ready",
+            "row_count": len(rows),
+            "rows": rows,
+        }
+        self.cfg.audit_exports[export_id] = export
+        self._admin_write_audit(request_id, actor, "/api/v1/audit/exports", 201, "allowed", None,
+                                extra={"export_id": export_id, "row_count": len(rows)})
+        self._send_platform_json(201, {
+            "id": export_id,
+            "object": "audit_export",
+            "created_at": export["created_at"],
+            "format": fmt,
+            "status": "ready",
+            "row_count": len(rows),
+            "download_url": "/api/v1/audit/exports/" + export_id,
+        }, request_id)
+
+    def _handle_audit_export_download(self, path: str) -> None:
+        request_id = "req_" + secrets.token_hex(8)
+        actor, ok = self._admin_guard(request_id)
+        if not ok:
+            return
+        export_id = path[len("/api/v1/audit/exports/"):]
+        export = self.cfg.audit_exports.get(export_id)
+        if export is None:
+            self._admin_error(404, "not_found", "The audit export was not found.", request_id, "not_found_error")
+            return
+        body, content_type = admin.render_export(export["format"], export["rows"])
+        raw = body.encode("utf-8")
+        self._admin_write_audit(request_id, actor, path, 200, "allowed", None,
+                                extra={"export_id": export_id})
+        self.send_response(200)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(raw)))
+        self.send_header("Content-Disposition", f'attachment; filename="audit-{export_id}.{export["format"]}"')
+        self.send_header("X-Request-Id", request_id)
+        self.end_headers()
+        self.wfile.write(raw)
 
     def _handle_chat(self) -> None:
         started = time.perf_counter()

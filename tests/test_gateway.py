@@ -22,6 +22,7 @@ from onds_gateway.providers import EchoProvider  # noqa: E402
 from onds_gateway.server import GatewayConfig, make_server  # noqa: E402
 
 API_KEY = "onds_sk_test_abc"
+ADMIN_KEY = "onds_admin_test_xyz"
 
 
 class GatewayTestBase(unittest.TestCase):
@@ -43,6 +44,8 @@ class GatewayTestBase(unittest.TestCase):
             provider=self.provider,
             audit=AuditLog(self.audit_path),
             workspace_id="ws_test",
+            web_dir=os.path.join(ROOT, "apps", "web"),
+            admin_keys=[ADMIN_KEY],
         )
         self.gateway_server = make_server(cfg, "127.0.0.1", 0)
         self.port = self.gateway_server.server_address[1]
@@ -165,6 +168,16 @@ class GatewayTests(GatewayTestBase):
         code, health, _ = self.request("/healthz", key=None)
         self.assertEqual(code, 200)
         self.assertTrue(health["detect_reachable"])
+
+    def test_web_chat_ui_is_served_without_auth(self):
+        with urllib.request.urlopen(self.base + "/", timeout=5) as resp:
+            self.assertEqual(resp.status, 200)
+            self.assertIn("text/html", resp.headers.get("Content-Type", ""))
+            html = resp.read().decode("utf-8")
+        self.assertIn("OpenNodeShift", html)
+        self.assertIn("/v1/chat/completions", urllib.request.urlopen(self.base + "/app.js", timeout=5).read().decode("utf-8"))
+        with urllib.request.urlopen(self.base + "/styles.css", timeout=5) as resp:
+            self.assertEqual(resp.status, 200)
 
     def test_unknown_model_404_and_validation_errors(self):
         code, payload, _ = self.request("/v1/chat/completions", "POST", {
