@@ -15,6 +15,8 @@ Rules come first, names second. The MVP does not ship an NER model yet.
 
 from __future__ import annotations
 
+import base64
+import os
 import re
 import threading
 import time
@@ -269,19 +271,72 @@ def _map_from_dict(data: dict[str, Any]) -> ConversationMap:
     return cmap
 
 
-class PostgresMapStore(MapStore):
-    """MapStore backed by Postgres. Falls back to the in-memory cache per process."""
+def _load_map_key(key: str | None) -> bytes:
+    """Load the AES-256 key from a base64 string (32 bytes after decode)."""
+    raw = key if key is not None else os.environ.get("ONDS_DETECTION_MAP_KEY")
+    if not raw:
+        raise RuntimeError("ONDS_DETECTION_MAP_KEY is required for encrypted map storage")
+    try:
+        padded = raw.strip() + "=" * (-len(raw.strip()) % 4)
+        decoded = base64.urlsafe_b64decode(padded.encode("ascii"))
+    except Exception as exc:
+        raise RuntimeError("ONDS_DETECTION_MAP_KEY must be base64") from exc
+    if len(decoded) != 32:
+        raise RuntimeError("ONDS_DETECTION_MAP_KEY must decode to 32 bytes")
+    return decoded
 
-    def __init__(self, database_url: str, table: str = "onds_detection_maps") -> None:
+
+def _map_aad(workspace_id: str, conversation_id: str) -> bytes:
+    return (workspace_id + "\x00" + conversation_id).encode("utf-8")
+
+
+def encrypt_map_payload(
+    plaintext: str, key: bytes, workspace_id: str, conversation_id: str
+) -> str:
+    """Encrypt a map JSON string with AES-256-GCM. Output is base64(nonce + ct)."""
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+    nonce = os.urandom(12)
+    ct = AESGCM(key).encrypt(nonce, plaintext.encode("utf-8"), _map_aad(workspace_id, conversation_id))
+    return base64.urlsafe_b64encode(nonce + ct).decode("ascii")
+
+
+def decrypt_map_payload(
+    token: str, key: bytes, workspace_id: str, conversation_id: str
+) -> str:
+    """Decrypt base64(nonce + ct). Raises on wrong key, bad tag, or tampering."""
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+    raw = base64.urlsafe_b64decode(token.encode("ascii"))
+    if len(raw) < 13:
+        raise ValueError("encrypted map payload is too short")
+    nonce, ct = raw[:12], raw[12:]
+    return AESGCM(key).decrypt(nonce, ct, _map_aad(workspace_id, conversation_id)).decode("utf-8")
+
+
+class PostgresMapStore(MapStore):
+    """MapStore backed by Postgres with AES-256-GCM encryption at rest.
+
+    The encryption key comes from ONDS_DETECTION_MAP_KEY (base64, 32 bytes).
+    Rows store only ciphertext; the conversation map is never written as plain JSON.
+    """
+
+    def __init__(
+        self,
+        database_url: str,
+        key: str | None = None,
+        table: str = "onds_detection_maps",
+    ) -> None:
         super().__init__()
         self.database_url = database_url
+        self.key = _load_map_key(key)
         self.table = table
         self._ensure_schema()
 
     def _connect(self):
         import psycopg
 
-        return psycopg.connect(self.database_url, autocommit=True)
+        return psycopg.connect(self.database_url, autocommit=True, connect_timeout=5)
 
     def _ensure_schema(self) -> None:
         with self._connect() as conn:
@@ -291,27 +346,45 @@ class PostgresMapStore(MapStore):
                         workspace_id TEXT NOT NULL,
                         conversation_id TEXT NOT NULL,
                         version INTEGER NOT NULL DEFAULT 0,
-                        data JSONB NOT NULL,
+                        data JSONB,
+                        ciphertext TEXT,
                         updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
                         PRIMARY KEY (workspace_id, conversation_id)
                     )"""
+                )
+                # Upgrade an older plaintext table in place.
+                cur.execute(
+                    f"ALTER TABLE {self.table} ADD COLUMN IF NOT EXISTS ciphertext TEXT"
+                )
+                cur.execute(
+                    f"ALTER TABLE {self.table} ALTER COLUMN data DROP NOT NULL"
                 )
 
     def _load(self, workspace_id: str, conversation_id: str) -> ConversationMap | None:
         with self._connect() as conn:
             with conn.cursor() as cur:
                 cur.execute(
-                    f"SELECT data FROM {self.table} WHERE workspace_id = %s AND conversation_id = %s",
+                    f"SELECT ciphertext, data FROM {self.table} WHERE workspace_id = %s AND conversation_id = %s",
                     (workspace_id, conversation_id),
                 )
                 row = cur.fetchone()
         if row is None:
             return None
-        raw = row[0]
-        if isinstance(raw, str):
-            import json
+        ciphertext, plaintext = row[0], row[1]
+        import json
 
-            raw = json.loads(raw)
+        if ciphertext:
+            raw = json.loads(
+                decrypt_map_payload(ciphertext, self.key, workspace_id, conversation_id)
+            )
+        elif plaintext is not None:
+            # Legacy plaintext row: read it once, then re-save encrypted.
+            raw = plaintext if isinstance(plaintext, dict) else json.loads(plaintext)
+            cmap = _map_from_dict(raw or {})
+            self.save(workspace_id, conversation_id, cmap)
+            return cmap
+        else:
+            return None
         return _map_from_dict(raw or {})
 
     def get(self, workspace_id: str, conversation_id: str) -> ConversationMap:
@@ -332,17 +405,19 @@ class PostgresMapStore(MapStore):
         import json
 
         payload = json.dumps(data, ensure_ascii=False)
+        ciphertext = encrypt_map_payload(payload, self.key, workspace_id, conversation_id)
         with self._connect() as conn:
             with conn.cursor() as cur:
                 cur.execute(
                     f"""INSERT INTO {self.table}
-                        (workspace_id, conversation_id, version, data, updated_at)
-                        VALUES (%s, %s, %s, %s::jsonb, now())
+                        (workspace_id, conversation_id, version, data, ciphertext, updated_at)
+                        VALUES (%s, %s, %s, NULL, %s, now())
                         ON CONFLICT (workspace_id, conversation_id) DO UPDATE SET
                         version = EXCLUDED.version,
-                        data = EXCLUDED.data,
+                        data = NULL,
+                        ciphertext = EXCLUDED.ciphertext,
                         updated_at = now()""",
-                    (workspace_id, conversation_id, cmap.version, payload),
+                    (workspace_id, conversation_id, cmap.version, ciphertext),
                 )
         with self._lock:
             self._maps[(workspace_id, conversation_id)] = cmap

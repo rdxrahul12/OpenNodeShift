@@ -26,6 +26,7 @@ def _make_store():
     if url:
         from onds_detect.engine import PostgresMapStore
 
+        # Requires ONDS_DETECTION_MAP_KEY (base64, 32 bytes). Fails closed.
         return PostgresMapStore(url)
     return MapStore()
 

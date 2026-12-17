@@ -10,6 +10,7 @@ Companion to [`PLAN.md`](PLAN.md), [`GROWTH_PLAYBOOK.md`](GROWTH_PLAYBOOK.md) an
    masking in front and restore behind, audit row per request, OpenAI-compatible endpoint.
    Done 2026-12-16: tests pass; NER model not built yet (heuristic names stand in).
    Postgres persistence for detection maps, audit rows and usage added.
+   Detection maps are encrypted at rest (AES-256-GCM) with `ONDS_DETECTION_MAP_KEY`.
 3. [x] **One-command install and quickstart** — Docker Compose file, install script and
    Python quickstart added; Python start path tested; Docker build and compose stack
    verified on a clean host; base image digest pinned (python:3.12-slim@sha256:5b5fe805...).

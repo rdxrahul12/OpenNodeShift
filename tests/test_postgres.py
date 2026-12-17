@@ -8,6 +8,7 @@ the default suite stays runnable without a database.
 
 from __future__ import annotations
 
+import base64
 import os
 import sys
 import uuid
@@ -23,6 +24,9 @@ DB_URL = (
     or os.environ.get("DATABASE_URL")
 )
 
+TEST_KEY = base64.urlsafe_b64encode(b"t" * 32).decode("ascii")
+OTHER_KEY = base64.urlsafe_b64encode(b"o" * 32).decode("ascii")
+
 try:
     import psycopg  # noqa: F401
 
@@ -30,20 +34,101 @@ try:
 except Exception:  # pragma: no cover
     _PSYCOPG = False
 
+try:
+    import cryptography  # noqa: F401
 
-@unittest.skipUnless(DB_URL and _PSYCOPG, "Postgres not available")
+    _CRYPTO = True
+except Exception:  # pragma: no cover
+    _CRYPTO = False
+
+
+@unittest.skipUnless(_CRYPTO, "cryptography not installed")
+class MapEncryptionUnitTests(unittest.TestCase):
+    def test_round_trip_and_wrong_key(self):
+        from onds_detect.engine import (
+            _load_map_key,
+            decrypt_map_payload,
+            encrypt_map_payload,
+        )
+
+        key = _load_map_key(TEST_KEY)
+        other = _load_map_key(OTHER_KEY)
+        token = encrypt_map_payload('{"value":"Sarah Malik"}', key, "ws", "conv")
+        self.assertNotIn("Sarah", token)
+        self.assertEqual(
+            decrypt_map_payload(token, key, "ws", "conv"),
+            '{"value":"Sarah Malik"}',
+        )
+        with self.assertRaises(Exception):
+            decrypt_map_payload(token, other, "ws", "conv")
+        with self.assertRaises(Exception):
+            decrypt_map_payload(token, key, "ws", "other-conv")
+
+    def test_bad_key_rejected(self):
+        from onds_detect.engine import _load_map_key
+
+        with self.assertRaises(RuntimeError):
+            _load_map_key("not-base64!!")
+        with self.assertRaises(RuntimeError):
+            _load_map_key(base64.urlsafe_b64encode(b"short").decode())
+
+
+@unittest.skipUnless(DB_URL and _PSYCOPG and _CRYPTO, "Postgres not available")
 class PostgresDetectionMapTests(unittest.TestCase):
     def test_map_persists_across_store_instances(self):
         from onds_detect.engine import PostgresMapStore, mask_text, restore_text
 
         conv = "pgtest-" + uuid.uuid4().hex
-        store = PostgresMapStore(DB_URL)
+        store = PostgresMapStore(DB_URL, key=TEST_KEY)
         res = mask_text(store, "ws", conv, "Email Sarah Malik.")
         self.assertEqual(res.masked_text, "Email <PERSON_1>.")
 
-        store2 = PostgresMapStore(DB_URL)
+        store2 = PostgresMapStore(DB_URL, key=TEST_KEY)
         out = restore_text(store2, "ws", conv, "<PERSON_1>", res.placeholder_map_version)
         self.assertEqual(out["restored_text"], "Sarah Malik")
+
+    def test_stored_rows_are_encrypted_and_not_plain_pii(self):
+        from onds_detect.engine import PostgresMapStore, mask_text
+
+        conv = "pgtest-" + uuid.uuid4().hex
+        store = PostgresMapStore(DB_URL, key=TEST_KEY)
+        res = mask_text(
+            store, "ws", conv, "Email Sarah Malik at sarah.malik@example.com."
+        )
+        self.assertIn("<PERSON_1>", res.masked_text)
+        self.assertIn("<EMAIL_ADDRESS_1>", res.masked_text)
+
+        with store._connect() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    f"SELECT data, ciphertext FROM {store.table} "
+                    "WHERE workspace_id = %s AND conversation_id = %s",
+                    ("ws", conv),
+                )
+                row = cur.fetchone()
+        self.assertIsNotNone(row)
+        data, ciphertext = row
+        self.assertIsNone(data)
+        self.assertTrue(ciphertext)
+        self.assertNotIn("Sarah", ciphertext)
+        self.assertNotIn("sarah.malik@example.com", ciphertext)
+        self.assertNotIn("example.com", ciphertext)
+
+        # Wrong key must fail to decrypt, not return plaintext.
+        wrong = PostgresMapStore(DB_URL, key=OTHER_KEY)
+        with self.assertRaises(Exception):
+            wrong._load("ws", conv)
+
+    def test_missing_or_bad_key_fails_closed(self):
+        from onds_detect.engine import PostgresMapStore
+
+        with self.assertRaises(RuntimeError):
+            PostgresMapStore(DB_URL, key="not-base64!!")
+        with self.assertRaises(RuntimeError):
+            PostgresMapStore(DB_URL, key=base64.urlsafe_b64encode(b"short").decode())
+
+
+@unittest.skipUnless(DB_URL and _PSYCOPG, "Postgres not available")
 
 
 @unittest.skipUnless(DB_URL and _PSYCOPG, "Postgres not available")

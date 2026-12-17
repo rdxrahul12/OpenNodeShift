@@ -11,7 +11,7 @@ on 2026-12-15/16; no link was re-checked after that date).
 
 | Area / feature | Spec | Code | Tests | Gap / action |
 |---|---|---|---|---|
-| **Anonymisation** — detect, mask `<PERSON_1>`, restore, fail-closed | done (`anonymization.md`) | partial (rules + heuristic names, in-memory map, HTTP detect service) | pass (30 detect+gateway cases in 33 tests) | Add local NER model (EN/AR), encrypted persistent map store, custom entity admin API, streaming restore, Lab UI |
+| **Anonymisation** — detect, mask `<PERSON_1>`, restore, fail-closed | done (`anonymization.md`) | partial (rules + heuristic names, in-memory map, HTTP detect service) | pass (30 detect+gateway cases in 33 tests) | Add local NER model (EN/AR), custom entity admin API, streaming restore, Lab UI |
 | Anonymisation — 200+ types, images, Lab page | done | missing | missing | Not in MVP scope yet; keep marked Planned |
 | **Model gateway + chat** — `/v1/chat/completions`, `/v1/models` | done (`model-gateway.md`, `api.md`) | partial (non-streaming chat, echo + OpenAI-compatible upstream, auth by static keys) | pass (gateway tests) | Add `/v1/responses`, streaming with boundary-safe restore, Auto mode, provider adapters (Anthropic/Google), usage metering/DB, rate limits |
 | Chat knowledge — web search, memory, projects, KB/RAG, files | done (`chat-knowledge.md`) | missing | missing | Phase 2/3 after web chat exists |

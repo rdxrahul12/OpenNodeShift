@@ -31,6 +31,7 @@ services:
       ONDS_DETECT_HOST: "0.0.0.0"
       ONDS_DETECT_PORT: "8010"
       ONDS_DATABASE_URL: "postgresql://onds:${ONDS_POSTGRES_PASSWORD:-ondspass}@postgres:5432/ondsshift"
+      ONDS_DETECTION_MAP_KEY: "${ONDS_DETECTION_MAP_KEY:?set ONDS_DETECTION_MAP_KEY in .env}"
     networks: [internal]
     read_only: true
     tmpfs: ["/tmp"]
