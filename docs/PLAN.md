@@ -104,7 +104,8 @@ OpenAI-compatible API. Tests from SPEC examples (Emirates ID, IBAN, Arabic names
 - [x] Local English NER model (spaCy `en_core_web_sm`, env `ONDS_NER_MODEL`, heuristic fallback); rules unchanged.
 - [x] Anthropic and Google adapters; per-key rate limits (`ONDS_RATE_LIMIT_RPM`); usage summary; token budgets (admin CRUD + gateway enforcement).
 - [x] React studio workspace (`apps/studio`) with the UI stack from `AGENTS.md` (not yet served by the gateway).
-- [ ] Still open for later: SSO/login, SIEM export, cost pricing and alert thresholds, alert-only budget thresholds, budget persistence across restarts, live Docker/Postgres verification, demo GIF.
+- [ ] Still open for later: SSO/login, SIEM export, cost pricing and alert thresholds, alert-only budget thresholds, budget persistence across restarts, demo GIF.
+- [x] Live verification (2026-12-17): full 84-test suite against Postgres 16 (including encrypted map row / no plain PII), `docker compose up -d --build` healthy on all four services, fail-closed check when detect is stopped (503 detection_unavailable), restart recovers.
 - Reports: `docs/AUDIT_SWEEP.md` (P11), `docs/LICENCE_BRANDING_GUARD.md` (P12).
 - **Acceptance:** fresh machine → `compose up` → chat with a cloud model sees only placeholders
   (prove with a local echo/fake provider); kill detection ⇒ request stops; audit shows every step.

@@ -19,8 +19,9 @@ English · [العربية](README.ar.md) · [Docs](docs/PLAN.md) · [Goal](GOAL
 > the OpenAI-compatible gateway, guardrails probes, a minimal English web chat page,
 > the admin API and the audit log are in this repo and tested locally (84 tests).
 > Everything else marked **Planned** below is not built yet — we never show a demo or
-> a command that does not work today. The Docker Compose build and live Postgres
-> tests have not been run yet; the Python start commands in Quickstart are tested.
+> a command that does not work today. The Docker Compose stack and live Postgres tests
+> (including encrypted map rows) were verified on 2026-12-17, and the Python start
+> commands in Quickstart are tested.
 
 <!-- DEMO: replace this block with a real 20-40s GIF/video of the MVP the moment it runs.
      Rule: never fake a screenshot. See docs/GROWTH_PLAYBOOK.md Rule 1. -->
@@ -64,7 +65,7 @@ Status is honest. **Planned** means designed in [`GOAL.md`](GOAL.md), not built 
 | OpenAI-compatible API (`/v1/chat/completions`, `/v1/responses`) | **MVP core**: chat completions, responses, streaming, stored responses, models list; platform `/api/v1` partial (audit, roles, access matrix, usage, budgets) |
 | Knowledge base (RAG) with citations | Planned (phase 2) |
 | Connectors (MCP servers, OpenAPI import, native tools) + approval before writes | Planned (phase 2) |
-| Tests from SPEC examples | **MVP core**: 84 tests pass (`python -m unittest discover -s tests`; 4 live Postgres tests skipped without a database) |
+| Tests from SPEC examples | **MVP core**: 84 tests pass (`python -m unittest discover -s tests`); the 4 Postgres tests ran and passed against live Postgres |
 | Agents on schedule / webhook / event, with human approvals | Planned (phase 2) |
 | Meeting assistant — record, transcribe, summarise, action items | Planned (phase 3) |
 | Deployment — Docker one-server, Kubernetes/Helm, air-gapped, hybrid | Planned (MVP → phase 3) |
@@ -187,7 +188,7 @@ Read the full plan and research:
 
 - [ ] **Phase 0** — REA tool setup, name/licence final check *(REA set up and verified; manual GitHub UI steps pending)*
 - [ ] **Phase 1** — Feature SPECs from observed public behaviour *(anonymization, guardrails, model gateway + chat, admin/RBAC/audit, connectors + MCP, 10 SPEC documents covering 9 prompt areas done: anonymization, guardrails, models + chat, admin/RBAC/audit, connectors + MCP, agents, meetings, deployment, API; MVP core started)*
-- [x] **Phase 2 (MVP core)** — v0.1.0: detection + local English NER, gateway (chat, responses, streaming, echo/OpenAI-compatible/Anthropic/Google), guardrails probes, English web chat page, admin API (roles, access matrix, audit query/export, usage, budgets, rate limits), Postgres maps encrypted at rest, audit log, tests. Still planned: SSO, SIEM export, USD pricing, live Docker/Postgres verification, demo GIF
+- [x] **Phase 2 (MVP core)** — v0.1.0: detection + local English NER, gateway (chat, responses, streaming, echo/OpenAI-compatible/Anthropic/Google), guardrails probes, English web chat page, admin API (roles, access matrix, audit query/export, usage, budgets, rate limits), Postgres maps encrypted at rest, audit log, tests. Docker Compose and live Postgres verified. Still planned: SSO, SIEM export, USD pricing, demo GIF
 - [ ] **Phase 3** — knowledge base, connectors, agents with approvals
 - [ ] **Phase 4** — meetings, clients, Helm/Kubernetes, air-gapped hardening
 - [ ] **Phase 5** — vibe-coding agent, native apps, more connectors

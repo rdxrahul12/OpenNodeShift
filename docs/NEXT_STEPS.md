@@ -20,8 +20,8 @@ Companion to [`PLAN.md`](PLAN.md), [`GROWTH_PLAYBOOK.md`](GROWTH_PLAYBOOK.md) an
    Manus import format and the "permission-respecting sync" wording still need re-checking.
 6. [x] **English web chat UI + React studio** — chat page at `/` (English only);
    `apps/studio` node editor scaffold added. Arabic UI is not planned for now.
-7. [ ] **Record a 20–40 s demo GIF from the real MVP** — growth rule. The UI is
-   running; the recording and the clean Docker quickstart check are still open.
+7. [ ] **Record a 20–40 s demo GIF from the real MVP** — growth rule. The UI and
+   the Docker Compose stack run; the recording is still open.
 11. [x] **Phase 2 code completion (v0.1.0)** — local English NER, Anthropic/Google
     adapters, rate limits, usage summary, token budgets, admin API, streaming and
     `/v1/responses`. Live Docker/Postgres checks and the demo GIF remain open.

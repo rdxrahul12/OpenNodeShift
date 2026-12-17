@@ -2,9 +2,10 @@
 
 ## v0.1.0 — 2026-12-17
 
-First MVP core release. All checks below were run locally on Python 3.12
-(`python -m unittest discover -s tests`: 84 tests, OK, 4 skipped without a
-Postgres server).
+First MVP core release. All checks below were run locally on Python 3.12. The
+full suite passed against a live Postgres 16 database (84 tests, OK, including
+the encrypted map row and raw-row no-PII check), and the Docker Compose stack
+built and ran with all four services healthy (verified 2026-12-17).
 
 ### Added
 
@@ -38,8 +39,6 @@ Postgres server).
 
 ### Known limits (still Planned)
 
-- Docker Compose build and live Postgres tests were not run yet (Docker daemon was
-  off on the dev machine).
 - No login/SSO, SIEM export, USD pricing, budget alert thresholds or budget
   persistence across restarts.
 - No demo GIF yet.
