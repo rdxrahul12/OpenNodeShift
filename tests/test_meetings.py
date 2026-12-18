@@ -641,8 +641,6 @@ class MeetingRbacTests(unittest.TestCase):
         with self.assertRaises(MeetingError) as ctx:
             self.svc.download_recording(m["id"], token="bad", expires=expires)
         self.assertEqual(ctx.exception.http, 403)
-        self.assertEqual(_ar_normalize("أَحْمَد إبراهيم"), "احمد ابراهيم")
-        self.assertEqual(_ar_normalize("التقرير المالي"), "التقرير المالي")
 
 
 if __name__ == "__main__":

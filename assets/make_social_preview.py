@@ -24,7 +24,7 @@ d.rectangle([0, H - 10, W, H], fill=ACCENT)
 d.text((80, 90), "OpenNodeShift", font=font(92), fill=WHITE)
 d.text((84, 210), "Private AI for regulated teams.", font=font(44), fill=ACCENT)
 d.text((84, 275), "Your data never leaves. Masked before any model sees it.", font=font(32), fill=MUTED)
-d.text((84, 325), "Self-hosted  ·  OpenAI-compatible API  ·  Arabic + English", font=font(32), fill=MUTED)
+d.text((84, 325), "Self-hosted  ·  OpenAI-compatible API  ·  English", font=font(32), fill=MUTED)
 
 box = (80, 420, 760, 510)
 d.rounded_rectangle(box, radius=14, outline=ACCENT, width=3)

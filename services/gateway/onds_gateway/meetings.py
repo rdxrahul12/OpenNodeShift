@@ -233,10 +233,7 @@ class DiariseHttpAdapter:
 
 
 def _ar_normalize(text: str) -> str:
-    text = re.sub(r"[\u064B-\u0652\u0670\u0640]", "", text or "")
-    text = re.sub(r"[أإآ]", "ا", text)
-    text = text.replace("ى", "ي").replace("ة", "ه")
-    return text.lower()
+    return (text or "").lower()
 
 
 def _mmss(ms: int) -> str:
@@ -326,7 +323,7 @@ def diarize_segments(segments: list[dict[str, Any]], gap_ms: int = DIARISATION_G
 
 def _embed_text(text: str, dim: int = 256) -> list[float]:
     """Local hashed feature vector over masked text (no external calls)."""
-    words = [w for w in re.findall(r"[a-z0-9\u0600-\u06ff]+", _ar_normalize(text or "")) if len(w) > 1]
+    words = [w for w in re.findall(r"[a-z0-9]+", _ar_normalize(text or "")) if len(w) > 1]
     vec = [0.0] * dim
     for w in words:
         feats = [w] + [w[i:i + 3] for i in range(max(0, len(w) - 2))]

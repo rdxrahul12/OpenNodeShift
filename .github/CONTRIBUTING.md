@@ -14,7 +14,7 @@ Thank you for helping. Small, clear changes win. Read this first — it takes tw
 
 - Review the SPECs and prompts in `research/` and `prompts/` — accuracy matters most.
 - Add a researched fact with its URL and date (public sources only).
-- Improve Arabic translations (EN/AR parity is a project rule).
+
 - Report a dead link or a wrong claim by opening an issue with the source.
 
 ## Code contributions (from the MVP phase)

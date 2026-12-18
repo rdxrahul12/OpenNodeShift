@@ -35,7 +35,7 @@ Our alternative must provide the same services, in this priority order:
 
 1. **Anonymisation (PII firewall)** — detect personal/confidential data, replace it
    with placeholders (`<PERSON_1>`, `<IBAN_1>` …) before any model sees it, restore the
-   real values in the reply. Fail-closed. 200+ data types, Arabic + English first.
+   real values in the reply. Fail-closed. 200+ data types, English first.
 2. **Multi-model chat gateway** — one chat/API for many models (public cloud models
    and self-hosted open models), bring-your-own-keys or bring-your-own-model
    (OpenAI-compatible / Ollama endpoints), per-workspace model rules.
@@ -86,7 +86,7 @@ Source repos (topic page:
    only. No NodeShift code, no copied assets/text/UI, no NodeShift name/logo/colours
    as branding. Same behaviour, our own implementation.
 5. **Verify** — tests written from the SPEC (including the observed examples, e.g.
-   masking an Emirates ID, an IBAN, an Arabic name) must pass before we call a
+   masking an Emirates ID, an IBAN, a name) must pass before we call a
    feature done.
 
 See [`research/02-reverse-engineer-anything.md`](research/02-reverse-engineer-anything.md)
@@ -104,7 +104,7 @@ and the reusable prompts in [`prompts/MASTER_PROMPTS.md`](prompts/MASTER_PROMPTS
   REST admin API, audit export (syslog/CEF/JSON to SIEM).
 - **Standards, not inventions:** SSO via SAML/OIDC (Keycloak/Entra/Okta), Postgres,
   S3-compatible storage, standard embedding/vector stores.
-- **Arabic + English first-class** (full RTL), because the first users are in the UAE
+- **English first-class**, because the first users are in the UAE
   and the GCC. Other languages must work through the same pipeline, not as an afterthought.
 - **Data never leaves silently:** detection before egress, fail-closed, every block/
   mask/route audited. If a component cannot run, the request stops — it is not sent raw.

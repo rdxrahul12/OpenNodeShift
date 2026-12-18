@@ -66,7 +66,7 @@ run, audit, and integrate** — on their own server, in their own country, with 
 | Policy guardrails on every prompt | Yes | **Yes (core, v1)** |
 | Bring your own model / API key | Yes | **Yes** |
 | OpenAI-compatible API + MCP | Partial | **Yes (core, v1)** |
-| English first-class | Yes | **Yes (core, v1)**; Arabic planned |
+| English first-class | Yes | **Yes (core, v1)** |
 
 ## Features
 
@@ -313,7 +313,7 @@ Read the full plan and research:
 ## Contributing
 
 Read [`CONTRIBUTING.md`](.github/CONTRIBUTING.md). Good first issues carry the
-`good first issue` label. Arabic + English contributions are equally welcome.
+`good first issue` label.
 
 ## Security
 

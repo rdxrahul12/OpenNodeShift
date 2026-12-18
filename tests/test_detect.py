@@ -87,18 +87,6 @@ class RuleTests(unittest.TestCase):
         _, res = do_mask("CONFIDENTIAL. Do not forward.")
         self.assertEqual(res.masked_text, "<CONFIDENTIAL_1>")
 
-    def test_t13_arabic_name(self):
-        store, res = do_mask("أرسل العقد إلى سارة مالك قبل يوم الخميس.")
-        self.assertEqual(res.masked_text, "أرسل العقد إلى <PERSON_1> قبل يوم الخميس.")
-        out = restore_text(store, "ws", "c1", res.masked_text, res.placeholder_map_version)
-        self.assertEqual(out["restored_text"], "أرسل العقد إلى سارة مالك قبل يوم الخميس.")
-
-    def test_t14_arabic_indic_digits(self):
-        store, res = do_mask("الهوية ٧٨٤-١٩٨٨-١٢٣٤٥٦٧-١")
-        self.assertEqual(res.masked_text, "الهوية <EMIRATES_ID_1>")
-        out = restore_text(store, "ws", "c1", res.masked_text, res.placeholder_map_version)
-        self.assertEqual(out["restored_text"], "الهوية ٧٨٤-١٩٨٨-١٢٣٤٥٦٧-١")
-
     def test_t18_literal_placeholder_collision(self):
         store, res = do_mask(
             "Keep the literal text <PERSON_1> in the template. Then email Sarah Malik."

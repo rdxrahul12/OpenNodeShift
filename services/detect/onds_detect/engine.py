@@ -47,9 +47,6 @@ DEFAULT_TYPES = {
 PLACEHOLDER_RE = re.compile(r"<([A-Za-z][A-Za-z0-9_]*)_([1-9][0-9]*)>")
 PLACEHOLDER_SHAPE_RE = re.compile(r"<([A-Za-z][A-Za-z0-9_]*_[1-9][0-9]*)>")
 
-_ARABIC_DIGITS = {ord(c): str(i) for i, c in enumerate("٠١٢٣٤٥٦٧٨٩")}
-_ARABIC_DIGITS.update({ord(c): str(i) for i, c in enumerate("۰۱۲۳۴۵۶۷۸۹")})
-
 _CONFIDENTIAL_RE = re.compile(r"\bCONFIDENTIAL\.?\s+Do not forward\.?", re.IGNORECASE)
 _EMAIL_RE = re.compile(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}")
 _PHONE_RE = re.compile(
@@ -70,15 +67,13 @@ _API_KEY_RE = re.compile(
 _AMOUNT_RE = re.compile(
     r"(?i)(?:\b(?:AED|USD|SAR|QAR|KWD|BHD|OMR|EUR|GBP|JPY|INR|CNY|CHF)\s?\d[\d,]*(?:\.\d{1,2})?\b"
     r"|(?:US)?[$€£¥₹]\s?-?\d[\d,]*(?:\.\d{1,2})?\b"
-    r"|\b\d[\d,]*(?:\.\d{1,2})?\s?(?:AED|USD|SAR|EUR|GBP|JPY|INR|CNY|CHF|درهم|دولار|ريال|يورو|جنيه)\b)"
+    r"|\b\d[\d,]*(?:\.\d{1,2})?\s?(?:AED|USD|SAR|EUR|GBP|JPY|INR|CNY|CHF)\b)"
 )
 _ORG_RE = re.compile(
     r"\b(?:[A-Z][A-Za-z&\.]+(?:\s+[A-Z][A-Za-z&\.]+){0,2})\s+"
     r"(?:Holdings?|Ltd\.?|Limited|LLC|L\.L\.C|Inc\.?|Corp\.?|Corporation|Company|Group|Bank|Partners?|"
     r"Foundation|Systems|Solutions|Technologies|Industries|Enterprises|Investments|Capital|Media|Labs)\b"
 )
-_ARABIC_ORG_RE = re.compile(r"(?:شركة|مؤسسة|بنك)\s+[\u0621-\u064A]+(?:\s+[\u0621-\u064A]+){0,2}")
-
 _NAME_TRIGGERS = (
     "to", "email", "from", "dear", "call", "contact", "send", "ask", "for",
     "with", "by", "mr", "mrs", "ms", "dr", "client", "colleague", "manager",
@@ -90,16 +85,6 @@ _NAME_TRIGGER_RE = re.compile(
 )
 _PERSON_PAIR_RE = re.compile(r"\b([A-Z][a-z]{1,})\s+([A-Z][a-z]{1,})\b")
 _POSSESSIVE_RE = re.compile(r"\b([A-Z][a-z]{2,})'s\b")
-
-_ARABIC_TRIGGER_RE = re.compile(
-    r"(?:إلى|الى|مع|السيد|السيدة|الأستاذ|الدكتور)\s+"
-    r"((?:[\u0621-\u064A]+)(?:\s+[\u0621-\u064A]+){0,2})"
-)
-_ARABIC_STOPWORDS = {
-    "قبل", "بعد", "في", "على", "من", "إلى", "الى", "عن", "يوم", "هذا", "هذه",
-    "اليوم", "غدا", "الخميس", "الأحد", "الاثنين", "الثلاثاء", "الأربعاء",
-    "الجمعة", "السبت", "العقد", "إلى", "مع", "حول", "بخصوص",
-}
 
 _NAME_STOPWORDS = {
     "the", "a", "an", "this", "that", "email", "call", "contact", "send",
@@ -149,8 +134,8 @@ def _digits(value: str) -> str:
 
 
 def _norm_digits(text: str) -> str:
-    """Arabic-Indic digits to ASCII, same length so offsets stay valid."""
-    return text.translate(_ARABIC_DIGITS)
+    """Return text unchanged (Arabic-Indic digit normalization removed)."""
+    return text
 
 
 @dataclass
@@ -503,11 +488,6 @@ def _heuristic_names(text: str, norm: str) -> list[Candidate]:
         value = text[m.start():m.end()]
         out.append(Candidate(m.start(), m.end(), T_ORG, 12, "heuristic_org", value))
         org_spans.append((m.start(), m.end()))
-    for m in _ARABIC_ORG_RE.finditer(norm):
-        value = text[m.start():m.end()]
-        out.append(Candidate(m.start(), m.end(), T_ORG, 12, "heuristic_org", value))
-        org_spans.append((m.start(), m.end()))
-
     def overlaps_org(s: int, e: int) -> bool:
         return any(not (e <= a or s >= b) for a, b in org_spans)
 
@@ -546,20 +526,6 @@ def _heuristic_names(text: str, norm: str) -> list[Candidate]:
             continue
         out.append(Candidate(m.start(1), m.end(1), T_PERSON, 11, "heuristic_person", text[m.start(1):m.end(1)]))
 
-    # Arabic names after common triggers, cut at stopwords.
-    for m in _ARABIC_TRIGGER_RE.finditer(norm):
-        tokens = m.group(1).split()
-        kept: list[str] = []
-        for t in tokens:
-            if t in _ARABIC_STOPWORDS:
-                break
-            kept.append(t)
-        if not kept:
-            continue
-        value = " ".join(kept)
-        s = m.start(1)
-        e = s + len(value)
-        out.append(Candidate(s, e, T_PERSON, 11, "heuristic_person_ar", text[s:e]))
     return out
 
 
