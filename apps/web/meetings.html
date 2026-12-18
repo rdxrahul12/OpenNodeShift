@@ -1,0 +1,128 @@
+<!doctype html>
+<!-- OpenNodeShift — web meetings UI (AGPL-3.0-or-later) -->
+<html lang="en" dir="ltr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>OpenNodeShift — Meetings</title>
+  <meta name="theme-color" content="#09090b">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true"></span>
+      <span>OpenNodeShift</span>
+      <span class="brand-sub">Meetings</span>
+    </div>
+    <div class="controls">
+      <a class="ghost pill" href="/">Chat</a>
+      <button id="settings-btn" type="button" class="ghost pill" aria-expanded="false" aria-controls="settings">Settings</button>
+    </div>
+  </header>
+
+  <section id="settings" class="settings hidden" aria-label="Settings">
+    <label class="field">
+      <span>API key</span>
+      <input id="api-key" type="password" autocomplete="off" placeholder="onds_sk_...">
+    </label>
+    <button id="save-btn" type="button">Save</button>
+    <p id="settings-error" class="error hidden" role="alert"></p>
+  </section>
+
+  <main class="meetings">
+    <p id="need-key" class="panel-note">Add your API key in Settings to upload, list and search meetings.</p>
+    <div class="meet-grid">
+      <div class="meet-left">
+        <section class="card" aria-label="Upload meeting">
+          <div class="panel-head">
+            <h2>Upload meeting</h2>
+          </div>
+          <p class="panel-note">Add an audio or video file. The gateway transcribes it, masks personal data, screens it, then writes the summary and action items. This can take a moment.</p>
+          <div id="drop-zone" class="drop-zone" tabindex="0" role="button" aria-label="Drop a recording file here">
+            <span>Drop an audio or video file here, or use the File field below.</span>
+          </div>
+          <form id="upload-form" class="meet-form">
+            <label class="field">
+              <span>File</span>
+              <input id="upload-file" type="file" accept="audio/*,video/*" required>
+            </label>
+            <label class="field">
+              <span>Title (optional)</span>
+              <input id="upload-title" type="text" maxlength="200" placeholder="Weekly sync">
+            </label>
+            <label class="field">
+              <span>Language</span>
+              <select id="upload-lang">
+                <option value="auto">auto</option>
+                <option value="en">English</option>
+                <option value="ar">Arabic</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>Visibility</span>
+              <select id="upload-vis">
+                <option value="private">private</option>
+                <option value="workspace">workspace</option>
+              </select>
+            </label>
+            <label class="check-row"><input id="upload-diarise" type="checkbox"> <span>Split speakers on pauses (simple gap check)</span></label>
+            <label class="check-row"><input id="upload-enqueue" type="checkbox"> <span>Process in the background queue</span></label>
+            <button id="upload-btn" type="submit">Upload</button>
+          </form>
+          <p id="upload-status" class="status-line hidden" role="status"></p>
+          <div class="ingest-box">
+            <p class="panel-note">Drop-zone token: upload from a script or the drop zone without an API key. Each token is shown once.</p>
+            <div class="edit-row">
+              <input id="ingest-token-input" type="password" autocomplete="off" placeholder="onds_ing_..." aria-label="Ingest token">
+              <button id="ingest-create-btn" type="button" class="small ghost">Create token</button>
+            </div>
+            <p id="ingest-status" class="status-line hidden" role="status"></p>
+          </div>
+        </section>
+
+        <section class="card" aria-label="Search meetings">
+          <div class="panel-head">
+            <h2>Search meetings</h2>
+          </div>
+          <p class="panel-note">Search runs on masked transcript text only.</p>
+          <form id="search-form" class="meet-search">
+            <input id="search-input" type="search" placeholder="Search words" aria-label="Search words">
+            <select id="search-mode" aria-label="Search mode">
+              <option value="keyword">keyword</option>
+              <option value="semantic">semantic</option>
+              <option value="hybrid">hybrid</option>
+            </select>
+            <button type="submit">Search</button>
+          </form>
+          <p id="search-status" class="status-line hidden" role="status"></p>
+          <div id="search-results" class="list"></div>
+        </section>
+
+        <section class="card" aria-label="Meetings">
+          <div class="panel-head">
+            <h2>Meetings <span id="meeting-count" class="count is-zero">0</span></h2>
+            <button id="refresh-btn" type="button" class="small ghost">Refresh</button>
+          </div>
+          <div id="meeting-list" class="list"></div>
+        </section>
+      </div>
+
+      <section id="detail" class="card meet-detail" aria-label="Meeting details" aria-live="polite">
+        <p class="empty-note">Pick a meeting to see its summary, action items and transcript.</p>
+      </section>
+    </div>
+  </main>
+
+  <script src="/meetings.js"></script>
+  <script>
+    if ("serviceWorker" in navigator) {
+      window.addEventListener("load", function () {
+        navigator.serviceWorker.register("/sw.js").catch(function () {});
+      });
+    }
+  </script>
+</body>
+</html>

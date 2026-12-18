@@ -162,8 +162,12 @@ class SecretStore:
                 raise RuntimeError("ONDS_SECRET_KEY is set but cryptography is not installed") from exc
             try:
                 raw = base64.b64decode(key_b64, validate=True)
-            except Exception as exc:
-                raise RuntimeError("ONDS_SECRET_KEY must be base64 for 32 bytes") from exc
+            except Exception:
+                try:
+                    # Accept URL-safe base64 as well (the command in .env.example).
+                    raw = base64.urlsafe_b64decode(key_b64)
+                except Exception as exc:
+                    raise RuntimeError("ONDS_SECRET_KEY must be base64 for 32 bytes") from exc
             if len(raw) != 32:
                 raise RuntimeError("ONDS_SECRET_KEY must decode to 32 bytes")
             self._aead = AESGCM(raw)

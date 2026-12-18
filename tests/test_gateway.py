@@ -178,6 +178,12 @@ class GatewayTests(GatewayTestBase):
         self.assertIn("/v1/chat/completions", urllib.request.urlopen(self.base + "/app.js", timeout=5).read().decode("utf-8"))
         with urllib.request.urlopen(self.base + "/styles.css", timeout=5) as resp:
             self.assertEqual(resp.status, 200)
+        with urllib.request.urlopen(self.base + "/meetings", timeout=5) as resp:
+            self.assertEqual(resp.status, 200)
+            self.assertIn("text/html", resp.headers.get("Content-Type", ""))
+            meetings_html = resp.read().decode("utf-8")
+        self.assertIn("Upload meeting", meetings_html)
+        self.assertIn("/api/v1/meetings", urllib.request.urlopen(self.base + "/meetings.js", timeout=5).read().decode("utf-8"))
 
     def test_unknown_model_404_and_validation_errors(self):
         code, payload, _ = self.request("/v1/chat/completions", "POST", {

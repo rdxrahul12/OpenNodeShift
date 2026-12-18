@@ -20,6 +20,8 @@ from onds_gateway.connectors import ConnectorService  # noqa: E402
 from onds_gateway.persistence import StateStore  # noqa: E402
 from onds_gateway.projects import ProjectStore  # noqa: E402
 from onds_gateway.agents import AgentService  # noqa: E402
+from onds_gateway.meetings import MeetingService  # noqa: E402
+from onds_gateway.bots import BotService  # noqa: E402
 import threading  # noqa: E402
 import time  # noqa: E402
 
@@ -138,6 +140,48 @@ def build_config() -> GatewayConfig:
     )
     connectors.approval_listener = agents.on_approval
     cfg.agents = agents
+    meetings_dir = os.environ.get("ONDS_MEETINGS_STORAGE_DIR", "").strip()
+    if not meetings_dir:
+        audit_path = os.environ.get("ONDS_AUDIT_LOG", "").strip()
+        if audit_path:
+            meetings_dir = os.path.join(os.path.dirname(audit_path), "meetings")
+    try:
+        max_upload = int(os.environ.get("ONDS_MEETINGS_MAX_BYTES", "") or 2 * 1024 * 1024 * 1024)
+    except ValueError:
+        max_upload = 2 * 1024 * 1024 * 1024
+    try:
+        retention_days = int(os.environ.get("ONDS_MEETINGS_RETENTION_DAYS", "") or 90)
+    except ValueError:
+        retention_days = 90
+    meetings = MeetingService(
+        workspace_id=workspace_id, provider=provider, detect=detect, guardrails=guardrails,
+        projects=projects, allowed_models=models, audit_cb=audit.write,
+        guard_fail_mode=os.environ.get("ONDS_GUARD_FAIL_MODE", "closed"),
+        on_change=lambda data: state.save("meetings", data), initial=state.load("meetings"),
+        storage_dir=meetings_dir or None,
+        whisper_url=os.environ.get("ONDS_WHISPER_URL", "").strip(),
+        whisper_model=os.environ.get("ONDS_WHISPER_MODEL", "").strip() or "whisper-1",
+        whisper_key=os.environ.get("ONDS_WHISPER_KEY", ""),
+        max_upload_bytes=max_upload, retention_days=retention_days,
+        summary_model=os.environ.get("ONDS_MEETINGS_MODEL", "").strip() or "auto",
+        event_cb=lambda et, payload: agents.emit_event(et, payload),
+    )
+    meetings.diarise_default = os.environ.get("ONDS_MEETINGS_DIARISE", "").lower() in ("1", "true", "yes")
+    cfg.meetings = meetings
+    cfg.bots = BotService(
+        workspace_id=workspace_id, provider=provider, detect=detect, guardrails=guardrails,
+        audit_cb=audit.write, model=os.environ.get("ONDS_BOTS_MODEL", "").strip() or "auto",
+        guard_fail_mode=os.environ.get("ONDS_GUARD_FAIL_MODE", "closed"),
+        telegram_secret=os.environ.get("ONDS_BOTS_TELEGRAM_SECRET", "").strip(),
+        telegram_bot_token=os.environ.get("ONDS_BOTS_TELEGRAM_BOT_TOKEN", "").strip(),
+        telegram_allowed_users=os.environ.get("ONDS_BOTS_TELEGRAM_ALLOWED_USERS", ""),
+        slack_signing_secret=os.environ.get("ONDS_BOTS_SLACK_SIGNING_SECRET", "").strip(),
+        slack_bot_token=os.environ.get("ONDS_BOTS_SLACK_BOT_TOKEN", "").strip(),
+        slack_allowed_users=os.environ.get("ONDS_BOTS_SLACK_ALLOWED_USERS", ""),
+        teams_secret=os.environ.get("ONDS_BOTS_TEAMS_SECRET", "").strip(),
+        teams_reply_url=os.environ.get("ONDS_BOTS_TEAMS_REPLY_URL", "").strip(),
+        teams_allowed_users=os.environ.get("ONDS_BOTS_TEAMS_ALLOWED_USERS", ""),
+    )
     return cfg
 
 
@@ -157,6 +201,16 @@ def main() -> None:
                     pass
                 time.sleep(30)
         threading.Thread(target=_loop, name="onds-scheduler", daemon=True).start()
+    meetings_worker_on = os.environ.get("ONDS_MEETINGS_WORKER", "").lower() in ("1", "true", "yes")
+    if meetings_worker_on and cfg.meetings is not None:
+        def _meetings_loop() -> None:
+            while True:
+                try:
+                    cfg.meetings.process_queue()
+                except Exception:
+                    pass
+                time.sleep(5)
+        threading.Thread(target=_meetings_loop, name="onds-meetings-worker", daemon=True).start()
     host = os.environ.get("ONDS_GATEWAY_HOST", "127.0.0.1")
     port = int(os.environ.get("ONDS_GATEWAY_PORT", "8080"))
     server = make_server(cfg, host=host, port=port)

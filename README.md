@@ -25,9 +25,15 @@ English · [العربية](README.ar.md) · [Docs](docs/PLAN.md) · [Goal](GOAL
 > (SQLite or Postgres); a separate vector table for chunk vectors; and an agent
 > runner with manual, chat, schedule, webhook and event triggers, approvals,
 > output checks, workflow steps, sub-agents, chat `/run` commands, run leases,
-> retries and checkpoint resume. The suite has 127 tests
-> (7 Postgres tests skip without a database; 120 run locally and pass; all 127
-> passed against a live Postgres 16 database on 2026-12-18). Everything
+> retries and checkpoint resume. Phase 4 adds an upload-first meetings MVP (API
+> plus a simple meetings page at `/meetings`), ingest tokens, a background job
+> queue, gap-based speaker split, due-date parsing, calendar `.ics` export,
+> local hashed semantic search, Telegram/Slack/Teams chat bot webhooks, PWA
+> files, a Helm chart, an air-gap bundle script, an SBOM and a security review
+> checklist. The suite has 148 tests (7 Postgres tests skip without a database;
+> 141 run locally and pass; all 127 Phase 2/3 tests passed against a live
+> Postgres 16 database on 2026-12-18; the meetings and Phase 4 tests have not
+> been run against Postgres). Everything
 > else marked **Planned** below is not built yet — we never show a demo or a command
 > that does not work today. The Docker Compose stack and live Postgres tests
 > (including encrypted map rows) were verified on 2026-12-17, and the Python start
@@ -76,12 +82,12 @@ Status is honest. **Planned** means designed in [`GOAL.md`](GOAL.md), not built 
 | Knowledge base (RAG) with citations | **Phase 3 MVP**: ingest TXT/MD/CSV/HTML/DOCX/PPTX/XLSX (PDF best-effort), chunking, hash embeddings plus optional OpenAI-compatible embedding endpoint (`ONDS_EMBEDDING_URL`), hybrid retrieval, citations `[n]`, permission trim before scoring, guardrail screen, masked chunks in the prompt, marker check. Projects add instructions, default model and a KB scope. Optional vector table (`ONDS_VECTOR_STORE`, SQLite or Postgres `onds_vectors`) keeps vectors outside the JSON snapshot |
 | Connectors (MCP servers, OpenAPI import, native tools) + approval before writes | **Phase 3 MVP**: MCP over Streamable HTTP and allowlisted stdio (`ONDS_MCP_STDIO_ALLOWLIST`), OpenAPI 3.x JSON and YAML import (preview + confirm), native GitHub / Slack / Jira / Notion / Nextcloud manifests, OAuth authorization code + PKCE with token refresh, allow/ask/block levels, approvals API, encrypted secret store, egress allowlist, audit events |
 | Optional Phase 3 persistence | JSON snapshots in `onds_state` via SQLite (`ONDS_STATE_PATH`) or Postgres (`ONDS_DATABASE_URL`); memory only when neither is set. Set `ONDS_SECRET_KEY` so connector secrets stay decryptable after restart |
-| Tests from SPEC examples | **MVP core + Phase 3 MVP**: 127 tests (`python -m unittest discover -s tests`); 120 pass locally and 7 Postgres tests skip without a database; all 127 passed against live Postgres 16 on 2026-12-18 |
+| Tests from SPEC examples | **MVP core + Phase 3 MVP + Phase 4**: 148 tests (`python -m unittest discover -s tests`); 141 pass locally and 7 Postgres tests skip without a database; all 127 Phase 2/3 tests passed against live Postgres 16 on 2026-12-18; the meetings, Phase 4 completion and secret-key tests were run locally only |
 | Agents on schedule / webhook / event, with human approvals | **Phase 3 MVP**: agent versions, manual/chat/schedule/webhook/event triggers, cron with time zone and 15-minute misfire policy, HMAC webhook with replay window and idempotency, event allowlists and loop block, run history, connector tool calls through approvals, output check, auto-pause after 3 failures, workflow steps (`agent_task`, `ask_approval`, `tool`, `emit`), sub-agent calls with depth/fanout limits, chat `/run` command, run leases, transient retries and resume from checkpoint (`POST /api/v1/runs/{id}/resume`) |
-| Meeting assistant — record, transcribe, summarise, action items | Planned (phase 4) |
-| Deployment — Docker one-server, Kubernetes/Helm, air-gapped, hybrid | Planned (phase 4) |
-| Web app | **MVP core, minimal**: English chat page at `http://127.0.0.1:8080/`. No admin screens yet |
-| Desktop / mobile apps, chat bots, browser extension | Planned (later) |
+| Meeting assistant — record, transcribe, summarise, action items | **Phase 4 MVP**: upload first (`POST /api/v1/meetings` JSON or `POST /api/v1/meetings/upload` multipart), ingest tokens for drop-zone/API uploads without an API key (`POST /api/v1/meetings/ingest`, hashed tokens, revoke), background queue (`enqueue`, `POST /api/v1/meetings/queue/run`, `ONDS_MEETINGS_WORKER`), content check by magic bytes, local recording storage under random keys, transcription through your own OpenAI-compatible Whisper endpoint (`ONDS_WHISPER_URL`; retries 2 times, fail closed), simple gap-based speaker split (`diarise`), segment masking and guardrail screen, summary and JSON action items with masked prompts and restored output, due-date parsing to `due_at`, calendar `.ics` export (`GET /api/v1/meetings/{id}/calendar.ics`), local masked search (keyword, semantic and hybrid with local hashed embeddings), visibility (private/workspace/project), speaker rename, summary edit, action-item status, soft delete, signed short-lived recording URLs, retention purge with admin legal hold, audit rows without raw text, snapshot persistence. Simple meetings page at `/meetings` (upload, drop zone, ingest token, background queue and speaker-split options, list, transcript, summary edit, speaker rename, visibility with project choice, action-item done/reopen, keyword/semantic/hybrid search with jump to segment, calendar export). Still planned: automatic calendar/Teams/Zoom capture, neural diarisation, a vector index for meetings, transcript text editing in the page |
+| Deployment — Docker one-server, Kubernetes/Helm, air-gapped, hybrid | **Phase 4 MVP**: Docker Compose stack, Helm chart (`deploy/helm/opennodeshift`), air-gap bundle script (`deploy/airgap/build_bundle.sh`), CycloneDX SBOM (`scripts/sbom.py`, `deploy/sbom/onds-sbom.json`) and a security review checklist (`docs/SECURITY_REVIEW.md`). The chart was not installed on a live cluster yet; the air-gap bundle was not built into an image archive yet |
+| Web app | **MVP core, minimal**: English chat page at `http://127.0.0.1:8080/` and a meetings page at `http://127.0.0.1:8080/meetings`; installable PWA files (`/manifest.webmanifest`, `/sw.js`, `/icon.svg`). No admin screens yet |
+| Desktop / mobile apps, chat bots, browser extension | **Chat bots MVP**: Telegram, Slack and Teams webhook endpoints (`/api/v1/bots/...`) with signature/secret checks, allow lists, masking and fail-closed detection. Native desktop/mobile apps and a browser extension are planned (later) |
 | Audit log — one row per request, counts and hashes only, no raw PII | **MVP core** (JSON lines file) |
 
 Full feature map of the reference product (67 features, public sources):
@@ -148,6 +154,12 @@ curl -s http://127.0.0.1:8080/v1/chat/completions \
 Open the chat page in a browser: <http://127.0.0.1:8080/>. Click **Settings**,
 paste your API key (`ONDS_API_KEYS`), pick a model and send a message.
 
+The meetings page is at <http://127.0.0.1:8080/meetings> (or use the
+**Meetings** link in the top bar). It uses the same saved API key. You can
+upload an audio or video file, see the meeting list, read the summary, action
+items and transcript, mark action items done or open, and search masked
+transcript text. Transcript and summary editing stay API-only for now.
+
 Streaming and the Responses API work the same way:
 
 ```bash
@@ -199,6 +211,26 @@ snapshot; `sqlite` uses an `onds_vectors` table with `ONDS_STATE_PATH`;
 Postgres uses `onds_vectors` automatically when `ONDS_DATABASE_URL` is set),
 `ONDS_EMBEDDING_URL` / `ONDS_EMBEDDING_MODEL` / `ONDS_EMBEDDING_KEY` (optional
 OpenAI-compatible embeddings; falls back to local hash vectors).
+
+Meetings (Phase 4 first slice): `ONDS_WHISPER_URL` points at your own
+OpenAI-compatible `/v1/audio/transcriptions` endpoint (optional
+`ONDS_WHISPER_MODEL`, `ONDS_WHISPER_KEY`); if it is empty, uploads are stored
+and the transcription job fails closed with `asr_not_configured`. Recordings
+are stored under random keys in `ONDS_MEETINGS_STORAGE_DIR` (Compose uses
+`/data/meetings` on the `audit_data` volume). Other settings:
+`ONDS_MEETINGS_MODEL` (model alias for summaries and action items, default
+`auto`), `ONDS_MEETINGS_MAX_BYTES` (default 2 GiB; buffered in memory, so set
+what your gateway can hold), `ONDS_MEETINGS_RETENTION_DAYS` (1-365, default 90),
+`ONDS_MEETINGS_WORKER=1` (process queued uploads in a background thread) and
+`ONDS_MEETINGS_DIARISE=1` (default gap-based speaker split for new uploads).
+
+Chat bots: `/api/v1/bots/telegram/<secret>`, `/api/v1/bots/slack` and
+`/api/v1/bots/teams`. Settings: `ONDS_BOTS_MODEL`, `ONDS_BOTS_TELEGRAM_SECRET`,
+`ONDS_BOTS_TELEGRAM_BOT_TOKEN`, `ONDS_BOTS_TELEGRAM_ALLOWED_USERS`,
+`ONDS_BOTS_SLACK_SIGNING_SECRET`, `ONDS_BOTS_SLACK_BOT_TOKEN`,
+`ONDS_BOTS_SLACK_ALLOWED_USERS`, `ONDS_BOTS_TEAMS_SECRET`,
+`ONDS_BOTS_TEAMS_REPLY_URL`, `ONDS_BOTS_TEAMS_ALLOWED_USERS`. An empty secret or
+allow list turns the bot or the user off (fail closed).
 
 ```bash
 # Create a knowledge base and add a text document (admin key)
@@ -275,7 +307,7 @@ Read the full plan and research:
 - [ ] **Phase 1** — Feature SPECs from observed public behaviour *(anonymization, guardrails, model gateway + chat, admin/RBAC/audit, connectors + MCP, 10 SPEC documents covering 9 prompt areas done: anonymization, guardrails, models + chat, admin/RBAC/audit, connectors + MCP, agents, meetings, deployment, API; MVP core started)*
 - [x] **Phase 2 (MVP core)** — v0.1.0: detection + local English NER, gateway (chat, responses, streaming, echo/OpenAI-compatible/Anthropic/Google), guardrails probes, English web chat page, admin API (roles, access matrix, audit query/export, usage, budgets, rate limits), Postgres maps encrypted at rest, audit log, tests. Docker Compose and live Postgres verified. Still planned: SSO, SIEM export, USD pricing, demo GIF
 - [x] **Phase 3 (MVP)** — knowledge base, connectors, agents with approvals *(knowledge base with citations and permission filtering; projects; MCP HTTP + allowlisted stdio; OpenAPI JSON + YAML; native GitHub/Slack/Jira/Notion/Nextcloud; OAuth PKCE with refresh; approvals; optional SQLite/Postgres snapshot persistence; vector table; agent runner with triggers, workflow steps, sub-agents, chat `/run`, output checks, auto-pause, run leases, retries and checkpoint resume)*
-- [ ] **Phase 4** — meetings, clients, Helm/Kubernetes, air-gapped hardening
+- [x] **Phase 4 (MVP)** — meetings, chat bots and hardening *(upload-first meetings pipeline, optional Whisper endpoint, ingest tokens, background queue, gap speaker split, summaries, action items with due dates, keyword/semantic/hybrid masked search, calendar `.ics` export, RBAC, signed recording links, retention, audit, snapshot persistence; meetings page with drop zone, ingest tokens, calendar export and edit controls; Telegram/Slack/Teams bot webhooks; PWA files; Helm chart; air-gap bundle script; CycloneDX SBOM; security review checklist). Not built: automatic calendar/Teams/Zoom capture, neural diarisation, meeting vector index, browser extension, native apps; the meetings page was not viewed in a browser after the drop-zone/token additions, and the Helm chart was not installed on a cluster*
 - [ ] **Phase 5** — vibe-coding agent, native apps, more connectors
 
 ## Contributing

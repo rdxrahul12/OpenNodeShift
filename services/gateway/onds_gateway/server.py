@@ -32,6 +32,7 @@ from .detect_client import DetectClient, DetectError
 from .guardrails_client import GuardrailClient, GuardrailError
 from .providers import Provider, ProviderError
 from .connectors import ConnectorError
+from .meetings import MeetingError
 
 MAX_BODY = 1024 * 1024
 VERSION = "0.1.0-mvp"
@@ -66,6 +67,8 @@ class GatewayConfig:
     connectors: Any = None
     projects: Any = None
     agents: Any = None
+    meetings: Any = None
+    bots: Any = None
 
 
 def _error_body(code: str, message: str, err_type: str = "invalid_request_error",
@@ -254,6 +257,12 @@ class GatewayHandler(BaseHTTPRequestHandler):
             "/": ("index.html", "text/html; charset=utf-8"),
             "/app.js": ("app.js", "application/javascript; charset=utf-8"),
             "/styles.css": ("styles.css", "text/css; charset=utf-8"),
+            "/meetings": ("meetings.html", "text/html; charset=utf-8"),
+            "/meetings.html": ("meetings.html", "text/html; charset=utf-8"),
+            "/meetings.js": ("meetings.js", "application/javascript; charset=utf-8"),
+            "/manifest.webmanifest": ("manifest.webmanifest", "application/manifest+json; charset=utf-8"),
+            "/sw.js": ("sw.js", "application/javascript; charset=utf-8"),
+            "/icon.svg": ("icon.svg", "image/svg+xml"),
         }
         if path in static and self._serve_static(*static[path]):
             return
@@ -266,6 +275,9 @@ class GatewayHandler(BaseHTTPRequestHandler):
             return
         if path == "/api/v1/connectors/oauth/callback":
             self._handle_oauth_callback()
+            return
+        if path.startswith("/api/v1/meetings"):
+            self._handle_meetings_get(path)
             return
         if path.startswith("/api/v1/knowledge-bases") or path.startswith("/api/v1/connectors") \
                 or path.startswith("/api/v1/mcp-servers") or path.startswith("/api/v1/approvals") \
@@ -341,6 +353,9 @@ class GatewayHandler(BaseHTTPRequestHandler):
         if path.startswith("/api/v1/budgets/"):
             self._handle_budget_delete(path)
             return
+        if path.startswith("/api/v1/meetings"):
+            self._handle_meetings_delete(path)
+            return
         if path.startswith("/api/v1/knowledge-bases") or path.startswith("/api/v1/mcp-servers") \
                 or path.startswith("/api/v1/projects") or path.startswith("/api/v1/agents"):
             self._handle_phase3_delete(path)
@@ -351,6 +366,9 @@ class GatewayHandler(BaseHTTPRequestHandler):
         path = self.path.split("?")[0]
         if path.startswith("/api/v1/budgets/"):
             self._handle_budget_patch(path)
+            return
+        if path.startswith("/api/v1/meetings"):
+            self._handle_meetings_patch(path)
             return
         if path.startswith("/api/v1/projects") or path.startswith("/api/v1/agents"):
             self._handle_phase3_patch(path)
@@ -367,6 +385,9 @@ class GatewayHandler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         path = self.path.split("?")[0]
+        if path.startswith("/api/v1/bots/"):
+            self._handle_bots_post(path)
+            return
         if path.startswith("/api/hooks/"):
             self._handle_webhook(path)
             return
@@ -381,6 +402,9 @@ class GatewayHandler(BaseHTTPRequestHandler):
             return
         if path == "/v1/responses":
             self._handle_responses()
+            return
+        if path.startswith("/api/v1/meetings"):
+            self._handle_meetings_post(path)
             return
         if path.startswith("/api/v1/knowledge-bases") or path.startswith("/api/v1/connectors") \
                 or path.startswith("/api/v1/mcp-servers") or path.startswith("/api/v1/approvals") \
@@ -2608,6 +2632,378 @@ class GatewayHandler(BaseHTTPRequestHandler):
         if len(self.cfg.stored_responses) > 500:
             oldest = min(self.cfg.stored_responses, key=lambda k: self.cfg.stored_responses[k].get("_stored_at", 0))
             self.cfg.stored_responses.pop(oldest, None)
+
+    # --------------------------------------------------------------- meetings
+
+    def _meetings_query(self) -> dict[str, str]:
+        q = self.path.split("?", 1)[1] if "?" in self.path else ""
+        parsed = urllib.parse.parse_qs(q)
+        return {k: v[-1] for k, v in parsed.items() if v}
+
+    def _send_bytes(self, code: int, data: bytes, content_type: str,
+                    extra_headers: dict[str, str] | None = None) -> None:
+        self.send_response(code)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-ONDS-Version", VERSION)
+        for key, value in (extra_headers or {}).items():
+            self.send_header(key, value)
+        self.end_headers()
+        self.wfile.write(data)
+
+    def _handle_bots_post(self, path: str) -> None:
+        request_id = "req_" + secrets.token_hex(8)
+        cfg = self.cfg
+        if cfg.bots is None:
+            self._admin_error(503, "bots_unavailable", "Chat bots are not configured.", request_id, "server_error")
+            return
+        try:
+            if path.startswith("/api/v1/bots/telegram/"):
+                body = self._read_json_body(request_id)
+                if body is None:
+                    return
+                header = self.headers.get("X-Telegram-Bot-Api-Secret-Token")
+                secret = header if header else urllib.parse.unquote(path[len("/api/v1/bots/telegram/"):].strip("/"))
+                payload = cfg.bots.handle_telegram(secret, body)
+            elif path == "/api/v1/bots/slack":
+                try:
+                    length = int(self.headers.get("Content-Length") or "0")
+                except Exception:
+                    length = 0
+                if length <= 0 or length > MAX_BODY:
+                    self._admin_error(400, "invalid_request", "Invalid Slack request body.", request_id)
+                    return
+                raw = self.rfile.read(length)
+                payload = cfg.bots.handle_slack(dict(self.headers.items()), raw)
+            elif path == "/api/v1/bots/teams":
+                body = self._read_json_body(request_id)
+                if body is None:
+                    return
+                payload = cfg.bots.handle_teams(self.headers.get("Authorization"), body)
+            else:
+                self._admin_error(404, "not_found", "Not found.", request_id, "not_found_error")
+                return
+            self._send_platform_json(200, payload, request_id)
+        except Exception as exc:
+            ecode = getattr(exc, "code", "invalid_request")
+            http = int(getattr(exc, "http", 400))
+            self._admin_error(http, ecode, getattr(exc, "message", "The request failed."), request_id)
+
+    def _meetings_parts(self, path: str) -> list[str]:
+        tail = path[len("/api/v1/meetings"):].strip("/")
+        return [urllib.parse.unquote(p) for p in tail.split("/") if p]
+
+    def _meetings_unavailable(self, request_id: str) -> None:
+        self._admin_error(503, "meetings_unavailable", "Meetings are not configured.", request_id, "server_error")
+
+    def _meetings_error(self, request_id: str, exc: Exception) -> None:
+        code = getattr(exc, "code", "invalid_request")
+        message = getattr(exc, "message", "The request failed.")
+        http = int(getattr(exc, "http", 400))
+        self._admin_error(http, code, message, request_id)
+
+    def _handle_meetings_get(self, path: str) -> None:
+        request_id = "req_" + secrets.token_hex(8)
+        cfg = self.cfg
+        if cfg.meetings is None:
+            self._meetings_unavailable(request_id)
+            return
+        parts = self._meetings_parts(path)
+        params = self._meetings_query()
+        # Signed recording URL: verified by HMAC and expiry, no API key needed.
+        if len(parts) == 2 and parts[1] == "recording" and "token" in params:
+            try:
+                data, ctype = cfg.meetings.download_recording(
+                    parts[0], token=params.get("token"), expires=params.get("expires"))
+            except Exception as exc:
+                self._meetings_error(request_id, exc)
+                return
+            self._send_bytes(200, data, ctype)
+            return
+        actor, is_admin, ok = self._platform_actor(request_id)
+        if not ok:
+            return
+
+        def _ts(val: str | None, end: bool = False) -> float | None:
+            if not val:
+                return None
+            from datetime import datetime, timezone
+            try:
+                if len(val) == 10:
+                    dt = datetime.strptime(val, "%Y-%m-%d").replace(tzinfo=timezone.utc)
+                    return dt.timestamp() + (86399 if end else 0)
+                return datetime.fromisoformat(val.replace("Z", "+00:00")).timestamp()
+            except Exception as exc:
+                raise MeetingError("invalid_request", "Invalid date filter.", 400) from exc
+
+        try:
+            if not parts:
+                items = cfg.meetings.list_for(actor, is_admin=is_admin, status=params.get("status"))
+                payload: dict[str, Any] = {"object": "list", "data": items, "has_more": False}
+            elif parts == ["search"]:
+                mode = params.get("mode") or ("semantic" if str(params.get("semantic") or "").lower() in ("1", "true", "yes") else "keyword")
+                results = cfg.meetings.search(
+                    actor, params.get("q") or params.get("query") or "", is_admin=is_admin,
+                    from_ts=_ts(params.get("from")), to_ts=_ts(params.get("to"), end=True),
+                    participant=params.get("participant"), project_id=params.get("project"),
+                    language=params.get("language"), source=params.get("source"),
+                    action_status=params.get("action_status"),
+                    limit=int(params.get("limit") or 50), mode=mode)
+                payload = {"object": "list", "query": params.get("q") or params.get("query") or "",
+                           "mode": mode, "data": results, "has_more": False}
+            elif parts == ["ingest-tokens"]:
+                payload = {"object": "list",
+                           "data": cfg.meetings.list_ingest_tokens(actor, is_admin=is_admin), "has_more": False}
+            elif len(parts) == 2 and parts[1] == "calendar.ics":
+                ics = cfg.meetings.calendar_export(actor, parts[0], is_admin=is_admin)
+                self._send_bytes(200, ics.encode("utf-8"), "text/calendar; charset=utf-8",
+                                 {"Content-Disposition": f'attachment; filename="{parts[0]}.ics"'})
+                return
+            elif len(parts) == 1:
+                payload = cfg.meetings.get_meeting(actor, parts[0], is_admin=is_admin)
+            elif len(parts) == 2 and parts[1] == "transcript":
+                payload = cfg.meetings.transcript(
+                    actor, parts[0], is_admin=is_admin,
+                    offset=int(params.get("offset") or 0), limit=int(params.get("limit") or 100))
+            elif len(parts) == 2 and parts[1] == "recording":
+                payload = cfg.meetings.recording_url(actor, parts[0], is_admin=is_admin)
+            else:
+                self._admin_error(404, "not_found", "Not found.", request_id, "not_found_error")
+                return
+            self._send_platform_json(200, payload, request_id)
+        except Exception as exc:
+            self._meetings_error(request_id, exc)
+
+    def _handle_meetings_post(self, path: str) -> None:
+        request_id = "req_" + secrets.token_hex(8)
+        cfg = self.cfg
+        if cfg.meetings is None:
+            self._meetings_unavailable(request_id)
+            return
+        if path in ("/api/v1/meetings", "/api/v1/meetings/upload"):
+            self._handle_meeting_upload(request_id)
+            return
+        if path == "/api/v1/meetings/ingest":
+            self._handle_meeting_ingest(request_id)
+            return
+        actor, is_admin, ok = self._platform_actor(request_id)
+        if not ok:
+            return
+        parts = self._meetings_parts(path)
+        if parts == ["retention", "run"]:
+            if not is_admin:
+                self._admin_error(403, "permission_denied", "This endpoint needs an admin key.", request_id, "permission_error")
+                return
+            processed = cfg.meetings.purge_expired()
+            self._send_platform_json(200, {"object": "meeting_retention_run",
+                                           "processed": processed, "count": len(processed)}, request_id)
+            return
+        if parts == ["ingest-tokens"]:
+            body = self._read_json_body(request_id, allow_empty=True)
+            if body is None:
+                return
+            try:
+                payload = cfg.meetings.create_ingest_token(
+                    actor, name=body.get("name"), ttl_seconds=body.get("ttl_seconds"))
+                self._send_platform_json(201, payload, request_id)
+            except Exception as exc:
+                self._meetings_error(request_id, exc)
+            return
+        if parts == ["queue", "run"]:
+            if not is_admin:
+                self._admin_error(403, "permission_denied", "This endpoint needs an admin key.", request_id, "permission_error")
+                return
+            body = self._read_json_body(request_id, allow_empty=True)
+            if body is None:
+                return
+            try:
+                processed = cfg.meetings.process_queue(limit=int(body.get("limit") or 10))
+            except Exception as exc:
+                self._meetings_error(request_id, exc)
+                return
+            self._send_platform_json(200, {"object": "meeting_queue_run",
+                                           "processed": processed, "count": len(processed)}, request_id)
+            return
+        if len(parts) == 2 and parts[1] == "reprocess":
+            body = self._read_json_body(request_id, allow_empty=True)
+            if body is None:
+                return
+            try:
+                payload = cfg.meetings.reprocess(actor, parts[0], is_admin=is_admin)
+                self._send_platform_json(200, payload, request_id)
+            except Exception as exc:
+                self._meetings_error(request_id, exc)
+            return
+        self._admin_error(404, "not_found", "Not found.", request_id, "not_found_error")
+
+    def _parse_meeting_upload(self, request_id: str) -> dict[str, Any] | None:
+        cfg = self.cfg
+        ctype = self.headers.get("Content-Type") or ""
+        if ctype.startswith("multipart/form-data"):
+            from email.parser import BytesParser
+            from email.policy import default as email_policy
+
+            try:
+                length = int(self.headers.get("Content-Length") or "0")
+            except Exception:
+                length = 0
+            if length <= 0:
+                raise MeetingError("invalid_request", "Content-Length is required.", 411)
+            if length > cfg.meetings.max_upload_bytes + 1024 * 1024:
+                raise MeetingError("too_large", "The file is larger than the upload limit.", 413)
+            raw = self.rfile.read(length)
+            try:
+                msg = BytesParser(policy=email_policy).parsebytes(
+                    b"Content-Type: " + ctype.encode("latin-1") +
+                    b"\r\nMIME-Version: 1.0\r\n\r\n" + raw)
+            except Exception as exc:
+                raise MeetingError("invalid_request", "Invalid multipart body.", 400) from exc
+            if not msg.is_multipart():
+                raise MeetingError("invalid_request", "Invalid multipart body.", 400)
+            fields: dict[str, str] = {}
+            content: bytes | None = None
+            filename: str | None = None
+            for part in msg.iter_parts():
+                name = part.get_param("name", header="content-disposition")
+                if name == "file" and part.get_filename() is not None:
+                    filename = part.get_filename()
+                    data = part.get_payload(decode=True)
+                    content = data if isinstance(data, bytes) else str(part.get_payload() or "").encode("utf-8")
+                elif name:
+                    data = part.get_payload(decode=True)
+                    if isinstance(data, bytes):
+                        fields[name] = data.decode("utf-8", "replace")
+                    else:
+                        fields[name] = str(part.get_payload() or "")
+            if content is None:
+                raise MeetingError("invalid_request", "The multipart body needs a file field.", 400)
+            try:
+                duration_ms = int(fields["duration_ms"]) if fields.get("duration_ms") else None
+            except Exception as exc:
+                raise MeetingError("invalid_request", "duration_ms must be an integer.", 400) from exc
+            truthy = ("1", "true", "yes")
+            return {
+                "title": fields.get("title"), "content": content, "filename": filename,
+                "language_hint": fields.get("language_hint") or "auto",
+                "project_id": fields.get("project_id") or None,
+                "visibility": fields.get("visibility") or None,
+                "started_at": fields.get("started_at") or None, "duration_ms": duration_ms,
+                "force": str(fields.get("force") or "").lower() in truthy,
+                "diarise": str(fields.get("diarise") or "").lower() in truthy,
+                "enqueue": (str(fields.get("enqueue") or fields.get("background") or "").lower() in truthy),
+            }
+        body = self._read_json_body(request_id)
+        if body is None:
+            return None
+        return {
+            "title": body.get("title"), "content_b64": body.get("content_base64"),
+            "filename": body.get("filename"), "content_type": body.get("content_type"),
+            "language_hint": body.get("language_hint") or "auto",
+            "project_id": body.get("project_id") or None,
+            "visibility": body.get("visibility") or None,
+            "started_at": body.get("started_at") or None,
+            "duration_ms": body.get("duration_ms"), "force": bool(body.get("force")),
+            "diarise": bool(body.get("diarise")),
+            "enqueue": bool(body.get("enqueue") or body.get("background")),
+        }
+
+    def _handle_meeting_upload(self, request_id: str) -> None:
+        cfg = self.cfg
+        if cfg.meetings is None:
+            self._meetings_unavailable(request_id)
+            return
+        actor, is_admin, ok = self._platform_actor(request_id)
+        if not ok:
+            return
+        try:
+            kwargs = self._parse_meeting_upload(request_id)
+            if kwargs is None:
+                return
+            out = cfg.meetings.upload(actor, is_admin=is_admin, **kwargs)
+            code = 200 if out.get("duplicate") else (202 if out.get("status") == "queued" else 201)
+            self._send_platform_json(code, out, request_id)
+        except Exception as exc:
+            self._meetings_error(request_id, exc)
+
+    def _handle_meeting_ingest(self, request_id: str) -> None:
+        cfg = self.cfg
+        if cfg.meetings is None:
+            self._meetings_unavailable(request_id)
+            return
+        try:
+            token = self.headers.get("X-ONDS-Ingest-Token") or ""
+            if not token:
+                auth = self.headers.get("Authorization") or ""
+                if auth.startswith("Bearer "):
+                    token = auth[7:].strip()
+            record = cfg.meetings.authenticate_ingest_token(token)
+            kwargs = self._parse_meeting_upload(request_id)
+            if kwargs is None:
+                return
+            actor = str(record.get("created_by") or "ingest")
+            kwargs["source"] = "ingest"
+            kwargs["ingest_token_id"] = record["id"]
+            out = cfg.meetings.upload(actor, is_admin=False, **kwargs)
+            cfg.meetings._emit("ingest_token_used", actor, record["id"],
+                               extra={"token_id": record["id"], "meeting_id": out.get("id")})
+            code = 200 if out.get("duplicate") else (202 if out.get("status") == "queued" else 201)
+            self._send_platform_json(code, out, request_id)
+        except Exception as exc:
+            self._meetings_error(request_id, exc)
+
+    def _handle_meetings_patch(self, path: str) -> None:
+        request_id = "req_" + secrets.token_hex(8)
+        cfg = self.cfg
+        if cfg.meetings is None:
+            self._meetings_unavailable(request_id)
+            return
+        actor, is_admin, ok = self._platform_actor(request_id)
+        if not ok:
+            return
+        parts = self._meetings_parts(path)
+        body = self._read_json_body(request_id)
+        if body is None:
+            return
+        try:
+            if len(parts) == 1:
+                allowed = {k: body[k] for k in ("title", "visibility", "project_id", "rename_speaker", "legal_hold") if k in body}
+                if not allowed:
+                    raise MeetingError("invalid_request", "No supported fields were sent.", 400)
+                payload = cfg.meetings.update_meeting(actor, parts[0], allowed, is_admin=is_admin)
+            elif len(parts) == 2 and parts[1] == "summary":
+                payload = cfg.meetings.edit_summary(actor, parts[0], body.get("text"), is_admin=is_admin)
+            elif len(parts) == 3 and parts[1] == "action-items":
+                payload = cfg.meetings.update_action_item(actor, parts[0], parts[2], body, is_admin=is_admin)
+            else:
+                self._admin_error(404, "not_found", "Not found.", request_id, "not_found_error")
+                return
+            self._send_platform_json(200, payload, request_id)
+        except Exception as exc:
+            self._meetings_error(request_id, exc)
+
+    def _handle_meetings_delete(self, path: str) -> None:
+        request_id = "req_" + secrets.token_hex(8)
+        cfg = self.cfg
+        if cfg.meetings is None:
+            self._meetings_unavailable(request_id)
+            return
+        actor, is_admin, ok = self._platform_actor(request_id)
+        if not ok:
+            return
+        parts = self._meetings_parts(path)
+        try:
+            if len(parts) == 2 and parts[0] == "ingest-tokens":
+                payload = cfg.meetings.revoke_ingest_token(actor, parts[1], is_admin=is_admin)
+                self._send_platform_json(200, payload, request_id)
+                return
+            if len(parts) != 1:
+                self._admin_error(404, "not_found", "Not found.", request_id, "not_found_error")
+                return
+            payload = cfg.meetings.delete_meeting(actor, parts[0], is_admin=is_admin)
+            self._send_platform_json(200, payload, request_id)
+        except Exception as exc:
+            self._meetings_error(request_id, exc)
 
     def _audit(self, cfg: GatewayConfig, request_id: str, actor: str, conversation_id: str,
                model_requested: str, model_used: str | None, status: int, decision: str,

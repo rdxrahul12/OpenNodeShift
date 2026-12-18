@@ -1,0 +1,64 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "onds.fullname" . }}-guardrails
+  labels:
+    {{- include "onds.labels" . | nindent 4 }}
+spec:
+  selector:
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/component: guardrails
+  ports:
+    - name: http
+      port: 8020
+      targetPort: 8020
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "onds.fullname" . }}-guardrails
+  labels:
+    {{- include "onds.labels" . | nindent 4 }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/instance: {{ .Release.Name }}
+      app.kubernetes.io/component: guardrails
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/instance: {{ .Release.Name }}
+        app.kubernetes.io/component: guardrails
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        fsGroup: 10001
+      containers:
+        - name: guardrails
+          image: {{ .Values.imageRepositoryPrefix }}/guardrails:{{ .Values.imageTag }}
+          imagePullPolicy: {{ .Values.imagePullPolicy }}
+          env:
+            - name: ONDS_GUARDRAILS_HOST
+              value: "0.0.0.0"
+            - name: ONDS_GUARDRAILS_PORT
+              value: "8020"
+          ports:
+            - containerPort: 8020
+          securityContext:
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+          readinessProbe:
+            httpGet: {path: /healthz, port: 8020}
+            periodSeconds: 10
+          resources:
+            {{- toYaml .Values.guardrails.resources | nindent 12 }}
+      volumes:
+        - name: tmp
+          emptyDir: {}

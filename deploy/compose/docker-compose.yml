@@ -1,7 +1,7 @@
-# OpenNodeShift — MVP core compose stack (AGPL-3.0-or-later)
-# v0.1 MVP core only: detection service + OpenAI-compatible gateway + audit log.
-# Other services from the SPECs (web UI, Postgres, admin, connectors, agents,
-# meetings) are not built yet. See docs/PLAN.md.
+# OpenNodeShift — compose stack (AGPL-3.0-or-later)
+# Detection service + OpenAI-compatible gateway (MVP core + Phase 3 features:
+# knowledge bases, connectors, projects, agents, approvals) + guardrails + Postgres.
+# See docs/PLAN.md for the phase status.
 
 services:
   postgres:
@@ -90,6 +90,34 @@ services:
       ONDS_UPSTREAM_KEY: "${ONDS_UPSTREAM_KEY:-}"
       ONDS_UPSTREAM_MODEL: "${ONDS_UPSTREAM_MODEL:-}"
       ONDS_DATABASE_URL: "postgresql://onds:${ONDS_POSTGRES_PASSWORD:-ondspass}@postgres:5432/ondsshift"
+      ONDS_SECRET_KEY: "${ONDS_SECRET_KEY:-}"
+      ONDS_MCP_STDIO_ALLOWLIST: "${ONDS_MCP_STDIO_ALLOWLIST:-}"
+      ONDS_AGENTS_SCHEDULER: "${ONDS_AGENTS_SCHEDULER:-}"
+      ONDS_AGENTS_WORKER: "${ONDS_AGENTS_WORKER:-}"
+      ONDS_EMBEDDING_URL: "${ONDS_EMBEDDING_URL:-}"
+      ONDS_EMBEDDING_MODEL: "${ONDS_EMBEDDING_MODEL:-}"
+      ONDS_EMBEDDING_KEY: "${ONDS_EMBEDDING_KEY:-}"
+      ONDS_VECTOR_STORE: "${ONDS_VECTOR_STORE:-}"
+      ONDS_ALLOW_LOCAL_CONNECTORS: "${ONDS_ALLOW_LOCAL_CONNECTORS:-}"
+      ONDS_WHISPER_URL: "${ONDS_WHISPER_URL:-}"
+      ONDS_WHISPER_MODEL: "${ONDS_WHISPER_MODEL:-}"
+      ONDS_WHISPER_KEY: "${ONDS_WHISPER_KEY:-}"
+      ONDS_MEETINGS_STORAGE_DIR: "/data/meetings"
+      ONDS_MEETINGS_MODEL: "${ONDS_MEETINGS_MODEL:-}"
+      ONDS_MEETINGS_MAX_BYTES: "${ONDS_MEETINGS_MAX_BYTES:-}"
+      ONDS_MEETINGS_RETENTION_DAYS: "${ONDS_MEETINGS_RETENTION_DAYS:-}"
+      ONDS_MEETINGS_WORKER: "${ONDS_MEETINGS_WORKER:-}"
+      ONDS_MEETINGS_DIARISE: "${ONDS_MEETINGS_DIARISE:-}"
+      ONDS_BOTS_MODEL: "${ONDS_BOTS_MODEL:-auto}"
+      ONDS_BOTS_TELEGRAM_SECRET: "${ONDS_BOTS_TELEGRAM_SECRET:-}"
+      ONDS_BOTS_TELEGRAM_BOT_TOKEN: "${ONDS_BOTS_TELEGRAM_BOT_TOKEN:-}"
+      ONDS_BOTS_TELEGRAM_ALLOWED_USERS: "${ONDS_BOTS_TELEGRAM_ALLOWED_USERS:-}"
+      ONDS_BOTS_SLACK_SIGNING_SECRET: "${ONDS_BOTS_SLACK_SIGNING_SECRET:-}"
+      ONDS_BOTS_SLACK_BOT_TOKEN: "${ONDS_BOTS_SLACK_BOT_TOKEN:-}"
+      ONDS_BOTS_SLACK_ALLOWED_USERS: "${ONDS_BOTS_SLACK_ALLOWED_USERS:-}"
+      ONDS_BOTS_TEAMS_SECRET: "${ONDS_BOTS_TEAMS_SECRET:-}"
+      ONDS_BOTS_TEAMS_REPLY_URL: "${ONDS_BOTS_TEAMS_REPLY_URL:-}"
+      ONDS_BOTS_TEAMS_ALLOWED_USERS: "${ONDS_BOTS_TEAMS_ALLOWED_USERS:-}"
     ports:
       - "127.0.0.1:${ONDS_GATEWAY_PORT:-8080}:8080"
     volumes:

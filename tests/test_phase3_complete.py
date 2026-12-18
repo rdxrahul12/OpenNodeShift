@@ -391,6 +391,20 @@ class ChatSlashTests(Phase3CompleteBase):
         return EchoProvider()
 
 
+class SecretKeyTests(unittest.TestCase):
+    def test_secret_store_accepts_url_safe_base64_key(self):
+        import base64
+        from onds_gateway.connectors import SecretStore
+
+        key = base64.urlsafe_b64encode(os.urandom(32)).decode("ascii")
+        store = SecretStore(key)
+        store.put("vault://test/key", "secret-value")
+        self.assertEqual(store.get("vault://test/key"), "secret-value")
+        bad = SecretStore(base64.urlsafe_b64encode(os.urandom(32)).decode("ascii"))
+        self.assertNotEqual(bad.get("vault://test/key"), "secret-value")
+        self.assertIsNone(bad.get("vault://test/key"))
+
+
 class VectorStoreTests(Phase3CompleteBase):
     def test_sqlite_vector_store_and_snapshot_omits_vectors(self):
         vs = SQLiteVectorStore(os.path.join(self.tmp.name, "vectors.sqlite"))
