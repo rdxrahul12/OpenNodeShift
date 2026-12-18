@@ -21,6 +21,7 @@ services:
     restart: unless-stopped
 
   detect:
+    image: opennodeshift/detect:0.1.0
     build:
       context: ../..
       dockerfile: deploy/compose/Dockerfile.detect
@@ -46,6 +47,7 @@ services:
     restart: unless-stopped
 
   guardrails:
+    image: opennodeshift/guardrails:0.1.0
     build:
       context: ../..
       dockerfile: deploy/compose/Dockerfile.guardrails
@@ -65,6 +67,7 @@ services:
     restart: unless-stopped
 
   gateway:
+    image: opennodeshift/gateway:0.1.0
     build:
       context: ../..
       dockerfile: deploy/compose/Dockerfile.gateway

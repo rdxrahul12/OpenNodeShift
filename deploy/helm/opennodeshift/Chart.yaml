@@ -7,4 +7,5 @@ appVersion: "0.1.0"
 home: https://github.com/opennodeshift/opennodeshift
 sources:
   - https://github.com/opennodeshift/opennodeshift
-license: AGPL-3.0-or-later
+annotations:
+  license: AGPL-3.0-or-later

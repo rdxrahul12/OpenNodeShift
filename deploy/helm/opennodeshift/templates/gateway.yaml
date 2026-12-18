@@ -49,13 +49,13 @@ spec:
               value: "http://{{ include "onds.fullname" . }}-detect:8010"
             - name: ONDS_GUARDRAILS_URL
               value: "http://{{ include "onds.fullname" . }}-guardrails:8020"
-            - name: ONDS_DATABASE_URL
-              value: "postgresql://{{ .Values.postgres.user }}:$(ONDS_POSTGRES_PASSWORD)@{{ include "onds.fullname" . }}-postgres:5432/{{ .Values.postgres.database }}"
             - name: ONDS_POSTGRES_PASSWORD
               valueFrom:
                 secretKeyRef:
                   name: {{ include "onds.secretName" . }}
                   key: postgresPassword
+            - name: ONDS_DATABASE_URL
+              value: "postgresql://{{ .Values.postgres.user }}:$(ONDS_POSTGRES_PASSWORD)@{{ include "onds.fullname" . }}-postgres:5432/{{ .Values.postgres.database }}"
             - name: ONDS_API_KEYS
               valueFrom:
                 secretKeyRef:

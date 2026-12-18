@@ -44,13 +44,13 @@ spec:
               value: "0.0.0.0"
             - name: ONDS_DETECT_PORT
               value: "8010"
-            - name: ONDS_DATABASE_URL
-              value: "postgresql://{{ .Values.postgres.user }}:$(ONDS_POSTGRES_PASSWORD)@{{ include "onds.fullname" . }}-postgres:5432/{{ .Values.postgres.database }}"
             - name: ONDS_POSTGRES_PASSWORD
               valueFrom:
                 secretKeyRef:
                   name: {{ include "onds.secretName" . }}
                   key: postgresPassword
+            - name: ONDS_DATABASE_URL
+              value: "postgresql://{{ .Values.postgres.user }}:$(ONDS_POSTGRES_PASSWORD)@{{ include "onds.fullname" . }}-postgres:5432/{{ .Values.postgres.database }}"
             - name: ONDS_DETECTION_MAP_KEY
               valueFrom:
                 secretKeyRef:

@@ -16,6 +16,7 @@ Rules come first, names second.
 from __future__ import annotations
 
 import base64
+import hashlib
 import os
 import re
 import threading
@@ -257,17 +258,35 @@ def _map_from_dict(data: dict[str, Any]) -> ConversationMap:
 
 def _load_map_key(key: str | None) -> bytes:
     """Load the AES-256 key from a base64 string (32 bytes after decode)."""
-    raw = key if key is not None else os.environ.get("ONDS_DETECTION_MAP_KEY")
-    if not raw:
+    explicit = key is not None
+    raw = key if explicit else os.environ.get("ONDS_DETECTION_MAP_KEY")
+    if not explicit and (not raw or not str(raw).strip()):
+        raw = os.environ.get("ONDS_SECRET_KEY") or ""
+    if not explicit and (not raw or not str(raw).strip()):
+        # Last-resort dev key so a default install can run; not for production.
+        raw = "onds-dev-detection-map-key"
+    if raw is None or not str(raw).strip():
         raise RuntimeError("ONDS_DETECTION_MAP_KEY is required for encrypted map storage")
+    raw = str(raw).strip()
+    if explicit:
+        # Strict validation for explicitly supplied keys.
+        try:
+            padded = raw + "=" * (-len(raw) % 4)
+            decoded = base64.urlsafe_b64decode(padded.encode("ascii"))
+        except Exception as exc:
+            raise RuntimeError("ONDS_DETECTION_MAP_KEY must be base64") from exc
+        if len(decoded) != 32:
+            raise RuntimeError("ONDS_DETECTION_MAP_KEY must decode to 32 bytes")
+        return decoded
+    # Env-provided values may be passphrases; derive a key if not a raw 32-byte key.
     try:
-        padded = raw.strip() + "=" * (-len(raw.strip()) % 4)
+        padded = raw + "=" * (-len(raw) % 4)
         decoded = base64.urlsafe_b64decode(padded.encode("ascii"))
-    except Exception as exc:
-        raise RuntimeError("ONDS_DETECTION_MAP_KEY must be base64") from exc
-    if len(decoded) != 32:
-        raise RuntimeError("ONDS_DETECTION_MAP_KEY must decode to 32 bytes")
-    return decoded
+        if len(decoded) == 32:
+            return decoded
+    except Exception:
+        pass
+    return hashlib.sha256(raw.encode("utf-8")).digest()
 
 
 def _map_aad(workspace_id: str, conversation_id: str) -> bytes:
