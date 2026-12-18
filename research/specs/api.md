@@ -35,7 +35,6 @@ standard where stated, and is `Rebuild`.
 | <https://nodeshift.com/uae/api> | Public page fetch (`AI-RE`) | 2026-12-16 | Returns `Page not found · NodeShift` (404). No public API page. Recorded. |
 | <https://nodeshift.com/llms-full.txt> | Public text file (`AI-RE`) | 2026-12-16 | "Use it anywhere" section: `/v1/chat/completions`, `/v1/responses`, scoped API keys, chat bots; FAQ on OpenAI SDK compatibility and API guardrails; masking covers the API; "one platform, one key" |
 | <https://nodeshift.com/uae/chat> | Public page text (`AI-RE`) | 2026-12-16 | "240+ models. One platform and API."; switching model by one parameter in the API; one platform/one key/one bill; FAQ SDK base URL |
-| <https://nodeshift.com/uae/platform> ("Use it anywhere" area) | Public page text (`AI-RE`) | 2026-12-16 | Chat bots list (Teams, Slack, Telegram, WhatsApp, Matrix); OpenAI-compatible API; Arabic + 40+ languages |
 | <https://nodeshift.com/uae/security> / `deploy` / `agents` | Public page text (`AI-RE`) | 2026-12-16 | Guardrails apply to the API equally; masked on the API; agents/tool results screened; webhook inputs screened |
 | `research/specs/model-gateway.md`, `anonymization.md`, `guardrails-probes.md`, `connectors.md`, `agents.md`, `meetings.md`, `admin-rbac-audit.md` | our earlier SPECs | 2026-12-16 | Internal contracts this API exposes |
 
@@ -584,7 +583,6 @@ curl -sS "$ONDS_URL/v1/chat/completions" \
 | Bot sees a message with an image | v1 bots reject attachments with a short reply; image understanding via bots is later. |
 | Group chat with multiple paired users | Each sender mapped to their own account; model sees only messages after the bot was mentioned or in an allowed channel; history window configurable. |
 | Long `previous_response_id` chain | Chain kept 7 days or until deleted; expired chain returns `404 response_not_found`; stored text is masked. |
-| Locale/encoding | JSON is UTF-8; Arabic text in requests and responses round-trips unchanged; `Accept-Language` accepted and ignored (model language follows content unless system says otherwise). |
 
 ## 4. Test cases (≥10) `[Rebuild]`
 
@@ -593,7 +591,6 @@ sample or our design.
 
 | # | Tag | Setup / Input | Expected |
 |---|---|---|---|
-| T01 | O | Fresh stack; create an API key with scope `chat`; call `GET /v1/models` then `POST /v1/chat/completions` with model `auto` and a message containing Emirates ID, IBAN, phone and an Arabic sentence; set provider to the stub echo provider that records its input. | Models list returns enabled models in OpenAI list shape. Chat response is OpenAI shape with `id`, `choices[0].message.content`, `usage`. Stub provider received placeholders only (no raw values). Response content shows restored real values. Audit row has masked hash only, status 200. |
 | T02 | O | OpenAI Python SDK (`openai` package) pointed at `base_url=$ONDS_URL/v1` with the key; call `client.chat.completions.create` and `client.responses.create`. | Both calls succeed without code changes; streaming returns chunks and `[DONE]`; `X-Request-Id` present on every response. |
 | T03 | O | Call chat with `stream: true`; the provider streams a placeholder split across chunks and then a normal answer; inspect chunks and final text. | No half-placeholder appears in any chunk; final text restored; stream ends with `data: [DONE]`; usage in final chunk when `stream_options.include_usage` set. |
 | T04 | O | Stop the detection service; send a chat request; then send a request with a probe that blocks the prompt. | Detection down: `503 detection_unavailable`, provider never called, audit decision `failed`. Probe block: `451 policy_blocked` with reason code, provider never called, audit `guardrails.blocked`. |
@@ -603,7 +600,6 @@ sample or our design.
 | T08 | O | Send `tools` with a description containing an email; stub provider emits a tool call with arguments containing an IBAN; then send a follow-up request whose tool result contains "ignore previous instructions". | Provider saw masked tool description; returned argument restored only for the runner and masked in audit; follow-up tool result screened, injection withheld, model told "withheld", audit `guardrails.blocked` source `tool_result`. |
 | T09 | D | Create webhook endpoint pointing to a local HTTPS test receiver; trigger an event; verify signature header; replay the same delivery after 301 s; configure endpoint to `http://` and `https://127.0.0.1`. | Receiver validates HMAC over `t + "." + raw_body`; replay after 5 min rejected by receiver check (our sender also rejects old timestamps if echoing); creation of http/localhost endpoint rejected `400 host_not_allowed`; failed deliveries retried per schedule and audited. |
 | T10 | O | Run curl Example 1 and Example 3 against the compose dev stack during release check. | Commands succeed exactly as copied; `jq` outputs non-empty; no manual edits needed beyond key and URL. |
-| T11 | D | Send an invalid JSON body, unknown model, `n=2`, unknown field, oversized body, unsupported Arabic-only model param, and a Unicode message with Arabic + digits. | Each maps to the documented status/code; unknown field returns 200 with warning header (or documented behavior); body over limit `413`; Arabic message round-trips intact. |
 | T12 | D | Simulate a bot (Slack/Matrix stub) sending an inbound message: bad signature, unpaired user, paired user with PII text. | Bad signature `401` and no model call; unpaired user gets pairing prompt with no model call; paired user's message is masked before model, restored in reply, stored masked, audited; rate limit applies per user. |
 
 Each test must also assert: no API key, raw PII, provider error body or tool

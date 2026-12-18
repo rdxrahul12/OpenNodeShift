@@ -6,7 +6,7 @@ Companion to [`PLAN.md`](PLAN.md), [`GROWTH_PLAYBOOK.md`](GROWTH_PLAYBOOK.md) an
 
 1. [x] **Finish the last three SPECs** — `meetings.md` (P7), `deployment.md` (P8), `api.md` (P9).
    Done 2026-12-16 (commit `952f478`).
-2. [x] **Build the MVP core (P10)** — detection (rules + checksums, EN/AR), gateway with
+2. [x] **Build the MVP core (P10)** — detection (rules + checksums), gateway with
    masking in front and restore behind, audit row per request, OpenAI-compatible endpoint.
    Done 2026-12-16: tests pass; NER model not built yet (heuristic names stand in).
    Postgres persistence for detection maps, audit rows and usage added.
@@ -19,7 +19,6 @@ Companion to [`PLAN.md`](PLAN.md), [`GROWTH_PLAYBOOK.md`](GROWTH_PLAYBOOK.md) an
 5. [ ] **Close open SPEC gaps with public research** — variances are recorded in the SPECs;
    Manus import format and the "permission-respecting sync" wording still need re-checking.
 6. [x] **English web chat UI + React studio** — chat page at `/` (English only);
-   `apps/studio` node editor scaffold added. Arabic UI is not planned for now.
 7. [ ] **Record a 20–40 s demo GIF from the real MVP** — growth rule. The UI and
    the Docker Compose stack run; the recording is still open.
 11. [x] **Phase 2 code completion (v0.1.0)** — local English NER, Anthropic/Google

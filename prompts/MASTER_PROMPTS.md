@@ -8,7 +8,6 @@ Global rules for every prompt below:
 - Public sources only. No leaked/private NodeShift code, keys, accounts or assets.
 - Record evidence (URL + date + exact observed behaviour). Mark unknowns as unknowns.
 - Clean-room: SPEC first, code second. Never copy NodeShift code/copy/design/branding.
-- Arabic + English are both first-class. Fail-closed is the default.
 - End every task by listing: files changed, evidence used, unknowns, next prompt.
 
 ---
@@ -38,13 +37,11 @@ Sources: https://nodeshift.com/uae/anonymization and /uae/platform (Anonymizatio
 Answer with evidence: detection inputs (chat, files, tool results, API, bots, images);
 the 4 steps detect→mask→answer→restore; placeholder naming (<PERSON_1> etc.);
 200+ types — list every type named on the page with its example; languages incl.
-Arabic-Indic digits; custom entities (keyword lists, regex, per-workspace toggles,
 strictness); multi-turn consistency (same person→same placeholder, inflected forms);
 fail-closed behaviour; lab behaviour; ~100ms claim (mark as their claim, unverified by us).
 Then: OUR spec — inputs/outputs, placeholder map lifecycle, restore rules, edge cases
 (placeholder collisions, model echoing placeholders, partial names), failure modes,
 and ≥15 test cases copied from observed examples (Emirates ID 784-1988-1234567-1,
-IBAN AE07…, phone +971…, Arabic sentence). Tag the SPEC: REA / AI-RE / Rebuild, and why.
 No NodeShift code or copy in the output — behaviour facts only, in our words.
 ```
 
@@ -53,7 +50,7 @@ No NodeShift code or copy in the output — behaviour facts only, in our words.
 ```
 Write research/specs/guardrails-probes.md from https://nodeshift.com/uae/security
 (and platform Security area). Evidence needed: probe defined as plain sentence or
-uploaded policy doc; meaning-matching across languages (their EN/AR/RU examples);
+uploaded policy doc; meaning-matching across languages;
 block vs reroute-to-safer-model; inbound screening points (prompts, files, KB,
 tool results, webhooks) and optional outbound screen; prompt-injection and
 system-prompt-leak categories; fail open/closed setting; approval levels per
@@ -123,7 +120,6 @@ Write research/specs/meetings.md from /uae/meetings + llms-full meeting section.
 Cover: join Zoom/Meet/Teams, transcripts with speakers, summaries, action items,
 click-line-to-jump, uploads, browser-extension recording, calendar auto-join,
 fully on-prem mode; ingestion modes (upload, Teams Graph, Zoom API/webhooks, drop-zone);
-Arabic+English STT; compliance/risk signals; trend dashboards.
 OUR spec: upload-first pipeline (local Whisper), diarisation option, storage/RBAC,
 search over transcripts, action-item extraction contract. ≥8 test cases. Tag it.
 ```
@@ -159,7 +155,7 @@ write it as OUR API, compatible in shape with the OpenAI standard, not as a copy
 ```
 Read research/specs/anonymization.md + model-gateway.md + guardrails-probes.md.
 Propose the MVP repo layout from docs/PLAN.md §3 and implement ONLY:
-1) detection service: rules+checksums for IDs/IBAN/cards/phones/emails/secrets (EN/AR
+1) detection service: rules+checksums for IDs/IBAN/cards/phones/emails/secrets (
    samples from the SPEC test cases), placeholder map, restore, fail-closed;
 2) gateway: OpenAI-compatible endpoint proxying to one provider adapter (start with a
    local fake/echo provider in tests) with masking in front and restore behind;

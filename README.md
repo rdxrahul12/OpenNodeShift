@@ -7,7 +7,7 @@
 Mask personal data before any AI model sees it. Enforce your AI policy on every prompt.
 Audit everything. Run it anywhere. Integrate it with an OpenAI-compatible API.
 
-English · [العربية](README.ar.md) · [Docs](docs/PLAN.md) · [Goal](GOAL.md)
+English · [Docs](docs/PLAN.md) · [Goal](GOAL.md)
 
 ![License](https://img.shields.io/github/license/rdxrahul12/OpenNodeShift)
 ![Stars](https://img.shields.io/github/stars/rdxrahul12/OpenNodeShift?style=flat)

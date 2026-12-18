@@ -129,13 +129,9 @@ examples that the public pages name.
 
 ### 2.5 Languages and digits `[AI-RE]`
 
-- Named languages on the page: English, Arabic, French, Spanish, German,
   Russian, Chinese, Hindi, Portuguese, Italian, Turkish, Persian, Urdu,
   Japanese, Korean, Bahasa, "and more". Elsewhere: 40+ languages.
 - National IDs and custom terms are detected in any language.
-- Arabic-Indic digits are handled. The page shows an Emirates ID written in
-  Arabic-Indic digits (`٧٨٤-١٩٨٥-•••••••-•` in the sample) detected as Emirates ID.
-- Arabic names are detected (per `llms-full.txt`, UAE compliance section).
 - Language sample on the page: `Send the contract to Sarah Malik` becomes
   `Send the contract to <PERSON_1>`.
 
@@ -218,7 +214,6 @@ Goals:
 - Restore real values in the model reply.
 - Fail closed on any detection or map failure.
 - Give the Lab an exact preview that stores nothing.
-- Work in Arabic and English first (with Arabic-Indic digits), then add more.
 
 Non-goals for Phase 2 MVP: image description model, perfect parity with
 NodeShift's 200+ types, and a public list of detection rules (rules stay in
@@ -318,9 +313,6 @@ Rules:
 Input normalization (keeps an offset map so spans point to the original text):
 
 1. Unicode NFKC. Keep the original string for restore.
-2. For matching only: map Arabic-Indic digits (`٠-٩`, U+0660–0669) and
-   Extended Arabic-Indic digits (`۰-۹`, U+06F0–06F9) to ASCII `0-9`; strip
-   tatweel (`ـ`) and Arabic diacritics; normalize alef/yeh variants; collapse
    repeated whitespace. Do **not** change the stored original.
 3. For matching only: case-fold Latin text; keep original casing for restore.
 4. Decode JSON string fields for detection, but keep offsets in the raw payload
@@ -329,7 +321,6 @@ Input normalization (keeps an offset map so spans point to the original text):
 Detectors, in priority order:
 
 1. **Custom workspace entities** — keyword lists and regex patterns. Keyword
-   match is case-insensitive with word boundaries (Arabic: boundary on
    non-letter). Regex is compiled with a size cap and a match timeout; a bad
    regex is rejected when saved. Custom matching runs first and its spans are
    not split by other detectors.
@@ -340,20 +331,19 @@ Detectors, in priority order:
      separators optional. Our check showed the public example
      `784-1988-1234567-1` **does not pass standard Luhn**, so we must not make
      Luhn a hard gate for Emirates ID. Use format + `784` prefix + context words
-     (`Emirates ID`, `الهوية`, `ID`) as the trigger.
+           (`Emirates ID`, `ID`) as the trigger.
    - IBAN: strip spaces, require `AE` + 21 digits and mod 97 = 1. The public
      example passes.
    - Card: 13–19 digits with optional spaces/dashes, Luhn valid. The public
      example passes.
    - TRN: 15 digits starting with `1`, triggered by context (`TRN`, `tax`,
-     `ضريبة`) or by the 15-digit pattern plus context.
+           ) or by the 15-digit pattern plus context.
    - Phone: `+971` plus 7–9 digits, or local `05x` mobile format; keep spaces
      and dashes as optional. `+971 50 123 4567` must match.
    - Health conditions: only when the workspace enables the HEALTH type, using
      the NER model or a context rule (`patient`, `diagnosis`, `condition`);
      the word `Asthma` alone with no context is controlled by strictness.
    - Money/amounts: only when Amounts is enabled; currency code/symbol plus
-     number, or Arabic currency words.
 3. **Entity model (NER)** — local multilingual model for people, organizations,
    places, and health terms. Runs in-process; no external API; loaded at startup.
    Load failure is a startup failure and a fail-closed condition.
@@ -485,7 +475,6 @@ when any is false.
 
 - Do not copy NodeShift's "about 100 ms" claim. Define our own target and
   measure it: p50 ≤ 50 ms and p95 ≤ 150 ms for a 500-character English or
-  Arabic prompt on a 4 vCPU server with the NER model loaded. Publish measured
   numbers only after the benchmark exists. Work budget per request: NER
   inference ≤ 300 ms; total mask budget ≤ 500 ms before fail-closed triggers.
 
@@ -498,7 +487,6 @@ when any is false.
 | Same person, short name or inflected form | Same placeholder when unambiguous; new placeholder + `alias_conflict` when ambiguous |
 | Same text in two chats | Separate maps; both may start at `<PERSON_1>` |
 | Overlapping matches (name inside email) | One span; priority custom > rule > NER, then longest |
-| Arabic-Indic digits in ID/IBAN/phone | Normalized for checks; placeholder allocated; original digits restored |
 | IBAN with spaces or without | Both match; original spacing restored |
 | Emirates ID with invalid Luhn | Still masked by format + context (observed example fails Luhn) |
 | Model echoes placeholder | Restored with original value |
@@ -535,8 +523,6 @@ Tags: `O` = observed on the public page, `D` = derived from an observed sample.
 | T10 | O | `Use api_key=EXAMPLE-7f3a9c2e1b in the call.` | `Use <API_KEY_1> in the call.` | Placeholder covers `api_key=` and the value |
 | T11 | O | `Server 192.0.2.10 is down.` | `Server <IP_1> is down.` | Restore → `192.0.2.10` |
 | T12 | O | `CONFIDENTIAL. Do not forward.` | `<CONFIDENTIAL_1>` | Marker phrase is one entity; trailing text outside stays |
-| T13 | D | `أرسل العقد إلى سارة مالك قبل يوم الخميس.` | `أرسل العقد إلى <PERSON_1> قبل يوم الخميس.` | Arabic name detected; restore keeps Arabic |
-| T14 | D | `الهوية ٧٨٤-١٩٨٨-١٢٣٤٥٦٧-١` | `الهوية <EMIRATES_ID_1>` | Arabic-Indic digits checked as ASCII; restore keeps Arabic-Indic digits |
 | T15 | O | Turn 1: `Email Sarah Malik at Acme Holdings.` Turn 4: `Review Sarah's contract.` Turn 9: `Call Sarah.` | T1 `<PERSON_1>`, `<ORGANIZATION_1>`; T4 `<PERSON_1>'s`; T9 `<PERSON_1>` | Short name reuses `<PERSON_1>`; reply `<PERSON_1>'s contract is ready.` → `Sarah Malik's contract is ready.` |
 | T16 | O | After T15, Turn 2: `Our client Nadia asked about pricing.` Turn 6: `Send Nadia the quote.` | Nadia = `<PERSON_2>` in both turns | Second person gets next number; short name reuses it |
 | T17 | O | `Marta Kowalczyk signed.` then `Ask Marta.` then `Договор Марты, Марте, Мартой.` | `<PERSON_1>` for all forms | Form list `Марты`, `Марте`, `Мартой` maps to one person |
@@ -557,9 +543,7 @@ contains no raw placeholder for known entries.
 
 ## 6. Open questions for Phase 2
 
-- Which multilingual NER model is small and good enough for English + Arabic
   on 4 vCPU? Benchmark against T13, T15–T17, T09 during Phase 2 spike.
-- Exact Arabic name aliasing rules and stem thresholds (tune with T13, T17).
 - Which built-in types beyond the 12 observed examples we add first: passport
   number, account number, amount, and UAE-specific IDs.
 - Encrypt the map with a vault key per workspace; confirm key rotation does not
@@ -574,7 +558,6 @@ contains no raw placeholder for known entries.
 | Hero flow, 4 steps, demo example with Sarah Malik / Acme Holdings | anonymization page (page text + REA page evidence) | AI-RE / REA |
 | 12 sample types + placeholders + custom Employee ID | anonymization page, DOM/accessibility text | AI-RE / REA |
 | 200+ types; passport/account numbers named | platform page; `llms-full.txt` FAQ | AI-RE |
-| Language list, Arabic-Indic digits sample, Arabic name detection | anonymization page; `llms-full.txt` | AI-RE |
 | Multi-turn consistency, short names, Russian forms, Nadia `<PERSON_2>` | anonymization page | AI-RE / REA |
 | Custom entities, types-to-mask, strictness slider, trusted-model routing, per-workspace toggle | anonymization page admin panel sample | AI-RE / REA |
 | Fail-closed behaviour | anonymization page; `llms-full.txt` FAQ | AI-RE / REA |

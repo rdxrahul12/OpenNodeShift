@@ -41,12 +41,10 @@ Configuration → API/integrations → Roadmap → Contributing → Security →
 Set in repo Settings / About (manual, cannot be done by git push):
 
 - [ ] **Description** (paste-ready):
-  `Open-source, self-hosted alternative to NodeShift: private AI gateway with PII anonymization, guardrails, multi-model chat, RAG, agents and audit. Arabic + English.`
 - [ ] **Website**: docs site URL when live (else leave blank — never link a dead page).
 - [ ] **Topics** (paste all 20):
   `open-source` `ai` `artificial-intelligence` `llm` `privacy` `pii` `anonymization`
   `guardrails` `data-protection` `sovereign-ai` `self-hosted` `docker` `kubernetes`
-  `rag` `agents` `mcp` `openai-compatible` `arabic` `uae` `security`
 - [ ] **Social preview** (Settings → General, 1280×640, <1 MB): name + one line
   "Private AI for regulated teams. Your data never leaves." on a solid background.
   File ready at `assets/social-preview.png` — upload it in Settings.
@@ -95,7 +93,6 @@ Submit PRs (one list at a time, follow each list's rules, no spam):
 
 - `awesome-self-hosted`, `awesome-llm`, `awesome-ai-gateway` / LLM-gateway lists
 - `awesome-privacy`, `awesome-MCP` / MCP servers lists
-- Arabic/EN AI lists once Arabic support is proven by tests
 
 Also: answer questions on Stack Overflow/Reddit/X with a link only when it truly helps.
 One helpful answer > ten promotional posts.
@@ -111,7 +108,6 @@ One helpful answer > ten promotional posts.
 ## Rule 8 — Content that spreads (what to post)
 
 Works: 30s demo GIF of masking (`Sarah Malik → <PERSON_1>`), fail-closed demo,
-"we killed the detector and the request stopped" clip, Arabic masking clip,
 one-command install screen recording, changelog GIFs.
 
 Post cadence at MVP: 1 demo + 1 technical write-up per release. Same asset,
@@ -130,7 +126,6 @@ ship a demo or a release — do not just repost.
 - [ ] Quickstart run on a clean machine this PR? Paste the exact output in the PR.
 - [ ] Features table status true (Done / In progress / Planned)?
 - [ ] Badges still ≤5 and all green/working? No dead links (click every link)?
-- [ ] Arabic section updated with the change (EN+AR parity from MVP on)?
 
 ---
 

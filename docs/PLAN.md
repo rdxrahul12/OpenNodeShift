@@ -13,14 +13,13 @@ Working name: **PROJECT-TBD** (real name + GitHub repo decided later — Phase 0
 
 | Decision | Options | Recommendation | Why |
 |---|---|---|---|
-| Name | TBD | Pick something meaning "private AI gateway" in EN/AR-friendly form; check trademark/domain/GitHub availability | Must not collide with NodeShift or others |
+| Name | TBD | Pick something meaning "private AI gateway"; check trademark/domain/GitHub availability | Must not collide with NodeShift or others |
 | Licence | AGPL-3.0 / Apache-2.0 / MIT | **AGPL-3.0** for the platform core | Prevents closed forks of a privacy tool; hosted-modified versions must share source. (Apache-2.0 if we want max enterprise adoption — decide consciously.) |
 | Repo location | New GitHub org/repo (later) | Created only after name+licence | User instruction: repo later |
 | Auth | Keycloak (OIDC+SAML) | Keycloak, deployed by our compose/Helm | One component covers both protocols; battle-tested |
 | Language/stack | Python services + Next.js/TypeScript web *or* all-TypeScript | Python (detection, RAG, meetings) + TypeScript web; Go only if needed for gateway perf | PII/NER/RAG ecosystem is Python; web is TS. Measure before adding languages. |
 | DB / queue / vector | Postgres (+pgvector), Redis, S3-compatible | Start pgvector; split to Qdrant later only if needed | Fewer moving parts for one-server install |
 | Models | Providers: OpenAI, Anthropic, Google, Mistral via API keys; local: Ollama/vLLM endpoints | Adapters behind OpenAI-compatible internal API | Matches NodeShift's BYO model promise; no lock-in |
-| PII detection | Rules+checksums (fast, deterministic) + NER model (names/orgs) | Hybrid, like their described engine: regex/checksum/context + transformer NER (e.g. multilingual) locally | Arabic names/orgs need NER; IDs/IBANs/cards need checksums |
 | Guardrail probes | Guard-model classifier (configurable endpoint) + deterministic fallbacks | Pluggable: keyword/regex probes always; LLM-judge probe optional per workspace | Works air-gapped with local model; audit every decision |
 | Agents runtime | Build minimal scheduler+tool loop; evaluate OpenClaw (OSS) for chat-app agent habits | Build core; borrow patterns, not code, unless licence fits | Governance (approvals/audit) must be ours |
 | Connector sources | MCP servers, OpenAPI import, native SDKs (M365/Google/Slack/Jira/GitHub first) | Generic MCP+OpenAPI first | 3,380 native connectors is not a v1 goal |
@@ -90,15 +89,14 @@ Method: prompts P1–P9 in MASTER_PROMPTS. Public sources only.
 - **Gate:** anonymisation + gateway + guardrails SPECs complete with testable examples.
 
 ### Phase 2 — MVP (the firewall + gateway)
-Scope: Docker Compose one-server install; web chat; anonymisation (rules+checksums+NER, EN/AR, lab page);
+Scope: Docker Compose one-server install; web chat; anonymisation (rules+checksums+NER, lab page);
 model gateway (OpenAI/Anthropic/Google/Ollama adapters, BYO keys, per-workspace allowlist);
 probes (block/reroute); workspaces/roles/Keycloak SSO; audit log + usage/cost + budgets;
-OpenAI-compatible API. Tests from SPEC examples (Emirates ID, IBAN, Arabic names, fail-closed).
-- [x] P10 MVP core (2026-12-16): detect service (`services/detect`: rules + checksums + heuristic names, EN/AR samples, in-memory placeholder map, restore, fail-closed, lab endpoint); gateway (`services/gateway`: `/v1/models`, `/v1/chat/completions`, auth, echo + OpenAI-compatible provider, masking in front, restore behind); JSONL audit row per request (counts + hashes only); 33 SPEC-derived tests pass; compose files + `install.sh` + quickstart; `README.ar.md`.
+- [x] P10 MVP core (2026-12-16): detect service (`services/detect`: rules + checksums + heuristic names, in-memory placeholder map, restore, fail-closed, lab endpoint); gateway (`services/gateway`: `/v1/models`, `/v1/chat/completions`, auth, echo + OpenAI-compatible provider, masking in front, restore behind); JSONL audit row per request (counts + hashes only); 33 SPEC-derived tests pass; compose files + `install.sh` + quickstart.
 - [x] Docker build check on clean host + image digest pinning (base image python:3.12-slim@sha256:5b5fe805...).
 - [x] Postgres persistence (maps, audit, usage) — optional via ONDS_DATABASE_URL; compose includes postgres.
 - [x] Detection maps encrypted at rest with AES-256-GCM; key from `ONDS_DETECTION_MAP_KEY` (base64, 32 bytes). Compose and `.env.example` updated.
-- [x] Web chat UI (EN/AR) served by the gateway at `/`.
+- [x] Web chat UI served by the gateway at `/`.
 - [x] Admin roles, access matrix, audit query and JSON/CSV export behind `ONDS_ADMIN_KEYS`.
 - [x] `/v1/responses` (non-streaming + SSE) and streaming on `/v1/chat/completions`; stored responses GET/DELETE.
 - [x] Local English NER model (spaCy `en_core_web_sm`, env `ONDS_NER_MODEL`, heuristic fallback); rules unchanged.
@@ -126,7 +124,6 @@ GitHub, Jira — pick by licence/effort); approval levels per action; agent runn
 Transcription (local Whisper, upload-first; then calendar/bot/extension), summaries/action items;
 chat bots (Telegram/Slack/Teams via API); PWA; Helm chart; air-gapped install (offline images,
 no telemetry, signed config); SBOM generation; security review pass.
-- [x] Meetings first slice (2026-12-18): `services/gateway/onds_gateway/meetings.py`. Upload-first API (`POST /api/v1/meetings` JSON base64 and `POST /api/v1/meetings/upload` multipart), magic-byte media check (WAV/MP3/M4A/MP4/OGG/WebM/MOV), size limit, sha256 duplicate check with `force`, recording stored under random key in `ONDS_MEETINGS_STORAGE_DIR`, optional OpenAI-compatible Whisper adapter (`ONDS_WHISPER_URL`) with 2 retries, segment masking via detection and guardrail screen at stage `file` (withheld lines excluded from model input), summary and JSON action items with masked prompts and restored output, detection-down fails summary/actions closed while keeping the local transcript, transcript endpoint with start/end ms and speaker labels (diarisation off: one `SPEAKER_1`), local masked search with date/language/project/participant/action filters and Arabic-normalised matching, visibility private/workspace/project, speaker rename, summary edit, action-item status, soft delete, signed 60 s recording links, retention purge with admin legal hold, audit rows with ids/counts/hashes only, snapshot persistence (`meetings` key). `meeting.processed` event emitted. 11 tests in `tests/test_meetings.py`. Simple meetings page added at `/meetings` (`apps/web/meetings.html`, `apps/web/meetings.js`): upload, list, transcript, summary edit, speaker rename, visibility change with project choice when a project is available, action-item done/reopen, masked search with jump to segment, same zinc style and saved API key as the chat page; served by the gateway at `/meetings`, `/meetings.html`, `/meetings.js`. `PATCH /api/v1/meetings/{id}` also accepts `project_id`. Those items (drop-zone/ingest tokens, diarisation, semantic search, background job queue, due-date parsing, calendar export) were built later in the Phase 4 progress (partial) entry below. Remaining gaps for the phase: automatic calendar/Teams/Zoom capture, neural diarisation, a meeting vector index, transcript text editing in the page, a browser extension, native apps.
 - [x] Phase 4 progress (partial — not fully complete) (2026-12-18): ingest tokens for drop-zone/API uploads (hash stored, shown once, revoke; `POST /api/v1/meetings/ingest`, `GET/POST /api/v1/meetings/ingest-tokens`, `DELETE /api/v1/meetings/ingest-tokens/{id}`); background job queue (`enqueue`, `POST /api/v1/meetings/queue/run`, `ONDS_MEETINGS_WORKER`); gap-based speaker split (`diarise`, `ONDS_MEETINGS_DIARISE`); due-date parsing to `due_at`; calendar `.ics` export (`GET /api/v1/meetings/{id}/calendar.ics`); local hashed semantic and hybrid search (`mode=semantic|hybrid`); chat bot webhooks (`services/gateway/onds_gateway/bots.py`, `/api/v1/bots/telegram/<secret>`, `/api/v1/bots/slack`, `/api/v1/bots/teams`) with secret/signature checks, allow lists and fail-closed detection; PWA files (`manifest.webmanifest`, `sw.js`, `icon.svg`); meetings page drop zone, ingest token, speaker-split/queue options, search mode and calendar export; Helm chart (`deploy/helm/opennodeshift`); air-gap bundle script (`deploy/airgap/build_bundle.sh`); SBOM generator (`scripts/sbom.py`, `deploy/sbom/onds-sbom.json`); security review (`docs/SECURITY_REVIEW.md`). 9 new tests in `tests/test_phase4_complete.py`; full suite 148 tests (141 local pass, 7 Postgres skip). Not built: automatic calendar/Teams/Zoom capture, neural diarisation, a meeting vector index beyond stored segment embeddings, browser extension, native apps. Built in this pass: transcript segment text editing (API + page) and stored segment embeddings used by semantic search. The meetings page was not viewed in a browser after the drop-zone/token additions; the Helm chart was not installed on a cluster.
 - **Acceptance:** air-gapped compose runs with local model only; SBOM published with release. Partial: Compose stack verified healthy with rebuilt gateway; Helm chart, air-gap image archive and live offline run not verified yet.
 
@@ -137,7 +134,7 @@ Manus import, multi-tenancy SaaS mode, semantic chat search, Deep Research, file
 ## 3. Repo layout (when the GitHub repo is created)
 
 ```
-/apps/web            Next.js web app (EN/AR RTL)
+/apps/web            Next.js web app
 /services/gateway    model gateway + OpenAI-compat API
 /services/detect     PII detection (rules + NER), anonymization lab API
 /services/policy     probes/guardrails, approvals
@@ -147,7 +144,7 @@ Manus import, multi-tenancy SaaS mode, semantic chat search, Deep Research, file
 /services/connectors MCP/OpenAPI/native connectors
 /services/meetings   transcription + summaries
 /deploy              docker-compose.yml, helm/, air-gapped bundle, SBOM scripts
-/docs                SPECs (from research/specs), admin + integration guides (EN/AR)
+/docs                SPECs (from research/specs), admin + integration guides
 /examples            curl/SDK examples for /v1/chat/completions, MCP config
 /tests               SPEC-derived behavioural tests (per feature)
 ```
@@ -157,8 +154,6 @@ Manus import, multi-tenancy SaaS mode, semantic chat search, Deep Research, file
 | Risk | Mitigation |
 |---|---|
 | Legal: copying vs clean-room | SPEC-from-public-behaviour only; separate spec/impl passes; no assets/copy/code from NodeShift; licence inventory; legal review before public launch |
-| PII leaks via missed entities | Fail-closed; checksums for IDs/IBAN/cards; NER + rules union; lab; tests with GCC IDs (Emirates ID, IBAN, TRN, QID…), Arabic-Indic digits |
-| Arabic NER quality | Multilingual model + custom entity lists; human-labelled test set (EN/AR) before claiming coverage |
 | Guard-model cost/latency air-gapped | Probes work with small local models/embeddings; deterministic layer always on; measure, publish numbers honestly |
 | Scope explosion (3,380 connectors, 240 models) | Generic MCP/OpenAPI + provider-adapter pattern; catalogue = config |
 | Naming/trademark clash | Phase 0 name check (trademark, domain, GitHub) before repo creation |

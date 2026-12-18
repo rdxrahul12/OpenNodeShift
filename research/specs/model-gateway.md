@@ -117,7 +117,6 @@ on the page (sample only; the page says the newest are listed first):
 | | | GLM (Z.ai) | GLM-5.3, GLM-5.2 |
 | | | Gemma (Google) | Gemma 4 |
 | | | gpt-oss (OpenAI) | gpt-oss-120b, gpt-oss-20b |
-| Built in the UAE | Arabic-first, sovereign | Falcon (Technology Innovation Institute) | Falcon-H1R 7B, Falcon-H1 Arabic, Falcon-Emirati |
 | | | K2 and Jais (MBZUAI and G42) | K2 Think V2, K2 Horizon, Jais 3 |
 | Your own models | Any OpenAI-compatible or Ollama endpoint | (none shown) | Fine-tuned models, Internal models |
 
@@ -127,7 +126,6 @@ then `240+ models`.
 
 The FAQ says the catalogue includes UAE-built models such as Falcon and
 K2 Think, plus internal models the customer already runs. A comparison table in
-`llms-full.txt` also names Falcon and Jais as Arabic-first options that can run
 on customer hardware.
 
 ### 2.3 Pick, compare and default `[AI-RE]` `[REA]`
@@ -149,11 +147,10 @@ on customer hardware.
   **search**, **think longer** or **make a file**.
 - Demo: `Auto mode picks for each message`, model chip `Claude`, then
   `And it` with chips `Thinks longer` and `Reads 1 file`.
-- Demo sample messages (one is Arabic):
   - `Summarise this 60-page supplier contract`
   - `What changed in UAE data rules this month?`
   - `Turn these sales figures into a chart`
-  - `اكتب ردًا مهذبًا على هذا البريد` (write a polite reply to this email)
+     - (write a polite reply to this email)
 - Admin controls what Auto mode may do (`[AI-RE]`, platform page).
 - The public pages do not say which model decides, what rules it uses, or how
   a user can see why a model was picked.
@@ -646,7 +643,6 @@ registry.
 | `Some of the 240+ models`; `ModelRouter` demo component | uae/chat HTML fetch | AI-RE |
 | Pick a model, compare side by side, set defaults; one-click or one-parameter switch | uae/chat, uae/platform, llms-full FAQ | AI-RE / REA |
 | Auto mode picks model + search / think longer / make file; demo chips `Claude`, `Thinks longer`, `Reads 1 file` | uae/chat page; chips in HTML fetch; platform page "what Auto mode may do" | AI-RE / REA |
-| Four demo messages incl. Arabic | uae/chat page; REA accessibility evidence | AI-RE / REA |
 | Own models: OpenAI-compatible or Ollama endpoint; fine-tuned/internal models; subscriptions; provider API keys | uae/chat, uae/platform, llms-full FAQ | AI-RE / REA |
 | OpenAI-compatible API `/v1/chat/completions` and `/v1/responses`, scoped keys, SDK base URL, one parameter switch | uae/platform, llms-full FAQ | AI-RE |
 | Model governance: choose models, defaults, what Auto mode may do; admin switch off any model; gateway kill switch | uae/platform, llms-full compliance text | AI-RE |

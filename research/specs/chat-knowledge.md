@@ -104,17 +104,15 @@ The platform page lists the same features, plus Admin → **Model governance**
 
 The homepage shows a chat mock with a sidebar (New chat, Projects, AI call
 assistant, Knowledge, Connectors, Anonymization Lab, Security analytics, Chats
-list including one Arabic title) and the label `Every answer shows its source`
 next to PDF, XLSX and DOCX file chips.
 
 ### 2.2 Chat demo on the chat page `[AI-RE]` `[REA]`
 
 - Heading text: pick a message, or let it play.
-- Four sample messages, one in Arabic:
   - `Summarise this 60-page supplier contract`
   - `What changed in UAE data rules this month?`
   - `Turn these sales figures into a chart`
-  - `اكتب ردًا مهذبًا على هذا البريد` (write a polite reply to this email)
+     - (write a polite reply to this email)
 - Status line: `Auto mode picks for each message`.
 - Result area: a model chip (`Claude`) and `And it` with two action chips
   (`Thinks longer`, `Reads 1 file`).
@@ -122,7 +120,6 @@ next to PDF, XLSX and DOCX file chips.
   Mistral, Falcon, K2 Think, `240+ models`.
 - The model list ends with `240+ models in total` and a note that cloud
   models are anonymised first, open-source models can run on your own servers,
-  UAE-built models are Arabic-first, and own models are any OpenAI-compatible
   or Ollama endpoint.
 
 ### 2.3 Compare, defaults and model governance `[AI-RE]` `[REA]`
@@ -214,7 +211,6 @@ next to PDF, XLSX and DOCX file chips.
 Goals:
 
 - Give users one chat app with history, folders and projects, in English and
-  Arabic (RTL).
 - Make Auto mode a transparent, rule-based plan that admins can limit.
 - Give every model answer the option of web search and a multi-step Deep
   Research report, with checkable citations.
@@ -263,7 +259,6 @@ Rules:
   is audited.
 - Deleting a conversation deletes its messages, its embeddings and its
   placeholder map (per anonymization SPEC TTL rules).
-- Arabic titles and content are stored as UTF-8; search index uses the Arabic
   text-search config when available, else a normalized fallback.
 
 ### 3.3 Auto mode plan contract
@@ -307,8 +302,7 @@ Decision rules (deterministic first; no extra provider call is required):
    - "diagram", "flowchart" → `make_file: "diagram"`.
    - "compare", "summarise this contract", long document attached → prefer a
      model with a larger `context_window` from the candidates.
-   - time-sensitive words ("this month", "latest", "news", "قواعد", "هذا
-     الشهر") and search is allowed → `search: true`.
+       - time-sensitive words ("this month", "latest", "news") and search is allowed → `search: true`.
    - explicit reasoning words ("step by step", "think", "analyse deeply") and
      `think_longer` is allowed and the chosen model has the reasoning
      capability → `think_longer: true`.
@@ -568,7 +562,6 @@ Rules:
 | User overrides the Auto-chosen model | User's model is used; Auto plan kept in message metadata with `overridden: true`; next message auto-plans again. |
 | Workspace turns Auto mode off | Existing chats use the user-selected model; no automatic search or file actions. |
 | User asks for a file kind we do not support | Model answers in text and offers the nearest supported kind (report, spreadsheet, deck, chart, diagram). |
-| Arabic query in smart search | Query and index both normalized (diacritics, tatweel, Arabic-Indic digits) before keyword and vector matching. |
 | Search query contains an email or phone | Query is masked locally before embedding and before the web search call; search still uses the masked text. |
 | Knowledge base attached to two projects | Same chunks, permissions are the union of the user's access to the KB; document allow lists still apply. |
 | Upload the same file twice to one KB | Second upload matches by sha256; returns the existing document with a notice, no duplicate chunks. |
@@ -592,7 +585,6 @@ sample or our design.
 | T01 | O | Workspace with Auto mode on, candidates `[fake/fast, fake/long]`; send `Turn these sales figures into a chart` with an XLSX attachment (demo message). | Auto plan: `make_file: "chart"`, model in candidates, `reason_code: "intent_chart"`; message metadata stores the plan; chart artifact generated; no model outside the candidate list. |
 | T02 | O | Auto mode on; send `Summarise this 60-page supplier contract` with a PDF. | Auto plan prefers the candidate with the larger context window; a long-context model is required to accept the prompt; summary cites the document from the knowledge/attachment flow if used. |
 | T03 | O | Auto mode on; send `What changed in UAE data rules this month?` (time-sensitive) with `search` not allowed in `allowed_actions`. | Plan has `search: false` regardless of the text; answer given with a note that search is off. With `search: true` allowed → plan has `search: true`. |
-| T04 | O | Auto mode on; send the Arabic message `اكتب ردًا مهذبًا على هذا البريد`. | Intent rules recognise Arabic input; plan returns a model inside candidates and no unsupported action; answer in Arabic; RTL text stored correctly. |
 | T05 | D | Auto mode off for the conversation; user selects `fake/a`; message contains "make a chart". | No Auto actions; request uses `fake/a`; no chart made unless the user asks the model to use the tool. |
 | T06 | D | Auto plan returns `fake/not-allowed` (simulated bug); gateway receives the turn. | Request is refused by gateway model allowlist or falls back to workspace default with `auto_plan_rejected` audit; never calls the disallowed model. |
 | T07 | D | User override: Auto plan says `fake/a`, user picks `fake/b` before sending. | Request uses `fake/b`; message stores `auto_plan.overridden=true`; next turn auto-plans again. |
@@ -605,7 +597,6 @@ sample or our design.
 | T14 | O | Custom instructions set by user: "Always answer in English bullet points"; admin turns custom instructions off for the workspace. | When on, system prompt order is platform → project → custom instructions → memory → knowledge → history; when admin turns it off, the user's text is absent from the upstream prompt. |
 | T15 | O | Search for `contract` across chats/files/projects/settings/people as user A; user B has a private chat with `contract` in the title. | Results for A include only A's own, shared and project items plus settings/people A can see; B's private chat never appears; snippets containing PII are masked; settings results only for routes A's role can open. |
 | T16 | O | Folder create, move chat to folder, delete folder. | Chat appears in folder; after folder delete the chat is `Unfiled` and not deleted; folder order kept per user. |
-| T17 | D | Smart search: index 10 messages, including an Arabic message with an email; query contains a phone number; then disable the embedding model and repeat. | Keyword + vector results ranked by fusion, Arabic message found; phone in query is masked before embedding/search; with embedding model down the endpoint returns keyword results and marks `mode="keyword"`. |
 | T18 | O | Upload a DOCX with 3 pages and a scanned (image-only) PDF to a knowledge base. | DOCX becomes `ready` with chunks and page metadata; scanned PDF becomes `failed` with `no_text`; other files continue. |
 | T19 | O | Project P with instructions "Reply in formal tone" and KB with one document; ask a question answerable by the document. | Answer uses project instructions and cites the KB document with filename and page/sheet; the stored message shows citation; chunks sent upstream were masked and wrapped as untrusted. |
 | T20 | D | Retrieved KB chunk matches a banned probe; another chunk is clean. | Flagged chunk withheld (audit `guardrail.blocked`, stage `knowledge_base`); clean chunk used and cited; if no clean chunk, answer says no allowed source was found. |
@@ -621,8 +612,7 @@ only, never message text.
 
 ## 6. Open questions for Phase 2
 
-- Embedding model default for English + Arabic: candidate bge-m3 or a
-  multilingual e5 model, run locally. Benchmark recall on an EN/AR test set
+     multilingual e5 model, run locally. Benchmark recall on a test set
   before claiming "smart search".
 - Web search default: ship a SearxNG compose service as the local engine, or
   make web search off until an admin configures a provider? Proposal: ship
@@ -648,7 +638,6 @@ only, never message text.
 |---|---|---|
 | Ten chat features (anonymised prompts/files, 240+ models, Auto mode, BYO, web search + Deep Research, memory + instructions, ⌘K, folders + smart search, knowledge base + projects, files/decks/diagrams) | uae/chat page; uae/platform; llms-full.txt | AI-RE / REA |
 | Demo: `Auto mode picks for each message`, model `Claude`, actions `Thinks longer`, `Reads 1 file` | uae/chat page text + HTML fetch | AI-RE / REA |
-| Four sample messages incl. Arabic `اكتب ردًا مهذبًا على هذا البريد` | uae/chat page; REA accessibility evidence `ev_299e7bba…` | AI-RE / REA |
 | Pick model, compare answers side by side, set defaults | uae/chat page; REA accessibility evidence | AI-RE / REA |
 | Admin model governance: choose models, defaults, what Auto mode may do | uae/platform | AI-RE |
 | Web search + Deep Research: multi-step reports with citations | uae/chat, uae/platform, llms-full.txt | AI-RE / REA |

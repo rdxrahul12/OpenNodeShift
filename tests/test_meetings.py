@@ -248,15 +248,9 @@ class MeetingPipelineTests(MeetingsBase):
         self.assertEqual(len(res["data"]), 2)
         self.assertTrue(all(r["meeting_id"] == m["id"] for r in res["data"]))
         self.assertTrue(all(RAW_ID not in r["snippet"] and RAW_EMAIL not in r["snippet"] for r in res["data"]))
-        code, res_ar = self.request("/api/v1/meetings/search?q=" + urllib.parse.quote("الاجتماع"))
-        self.assertEqual(code, 200)
-        self.assertEqual(res_ar["data"], [])
         code, by_date = self.request("/api/v1/meetings/search?q=budget&from=2026-12-11")
         self.assertEqual(code, 200)
         self.assertEqual(by_date["data"], [])
-        code, by_lang = self.request("/api/v1/meetings/search?q=budget&language=ar")
-        self.assertEqual(code, 200)
-        self.assertEqual(by_lang["data"], [])
 
         # Signed recording URL works without an API key and is audited.
         code, link = self.request(f"/api/v1/meetings/{m['id']}/recording")

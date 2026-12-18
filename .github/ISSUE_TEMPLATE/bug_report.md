@@ -25,4 +25,4 @@ labels: bug
 - Install mode (Docker / local / other):
 - Version or commit:
 - Model/provider (if relevant):
-- Language (EN/AR/other):
+- Language (EN/other):

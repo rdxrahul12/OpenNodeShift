@@ -99,12 +99,11 @@ _NAME_STOPWORDS = {
 
 _HEALTH_CONTEXT_RE = re.compile(
     r"(?i)\b(?:patient|diagnosis|diagnosed|condition|suffers?|asthma|diabetes|"
-    r"hypertension|cancer|المريض|تشخيص)\b"
+    r"hypertension|cancer)\b"
 )
 _HEALTH_CONDITIONS = {
     "asthma", "diabetes", "hypertension", "cancer", "epilepsy", "migraine",
     "depression", "anxiety", "arthritis", "anemia", "anaemia", "thalassemia",
-    "ربو", "سكري", "ضغط", "سرطان",
 }
 
 
@@ -134,7 +133,7 @@ def _digits(value: str) -> str:
 
 
 def _norm_digits(text: str) -> str:
-    """Return text unchanged (Arabic-Indic digit normalization removed)."""
+    """Return text unchanged."""
     return text
 
 
@@ -465,7 +464,7 @@ def _ner_candidates(text: str) -> list[Candidate]:
         if not span:
             continue
         # The bundled model is English-only. Skip non-Latin spans (for example
-        # Arabic names) so the deterministic rules handle those samples.
+        # names) so the deterministic rules handle those samples.
         if re.search(r"[\u0600-\u06FF]", span) or not re.search(r"[A-Za-z]", span):
             continue
         # Short all-caps tokens such as TRN, IBAN or ID are type keywords, not names.
@@ -596,7 +595,7 @@ def _detect(text: str, options: dict[str, Any] | None) -> list[Candidate]:
         for m in _EMIRATES_ID_RE.finditer(norm):
             value = text[m.start():m.end()]
             window = norm[max(0, m.start() - 30):m.end() + 30].lower()
-            has_context = any(w in window for w in ("emirates id", "emirates", "id", "الهوية", "هوية"))
+            has_context = any(w in window for w in ("emirates id", "emirates", "id"))
             has_sep = bool(re.search(r"[\s\-]", value))
             if has_sep or has_context:
                 cands.append(Candidate(m.start(), m.end(), T_EMIRATES_ID, 20, "rule", value))
@@ -604,7 +603,7 @@ def _detect(text: str, options: dict[str, Any] | None) -> list[Candidate]:
     if T_TRN in enabled:
         for m in _TRN_RE.finditer(norm):
             window = norm[max(0, m.start() - 30):m.end() + 30].lower()
-            if any(w in window for w in ("trn", "tax", "ضريبة", "الضريبي")):
+            if any(w in window for w in ("trn", "tax")):
                 cands.append(Candidate(m.start(), m.end(), T_TRN, 20, "rule", text[m.start():m.end()]))
 
     if T_PHONE in enabled:

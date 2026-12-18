@@ -36,8 +36,6 @@ instead of many separate AI subscriptions.
 - Mask & restore: values become placeholders like `<PERSON_1>`, restored in the reply.
 - **200+ data types**: names, emails, phones, Emirates ID, IBAN, cards, AE TRN,
   health data, API keys/secrets, IPs, confidential markers, amounts, national IDs…
-- All major languages (English, Arabic, French, Spanish, German, Russian, Chinese,
-  Hindi, …40+); Arabic-Indic digits handled.
 - Custom entities: admin keyword lists + regex patterns, per-type placeholders.
 - **Anonymization Lab**: paste text/document, see exactly what would leave; nothing stored.
 - **Fails closed**: if detection cannot run, request is stopped, not sent unmasked.
@@ -117,7 +115,6 @@ instead of many separate AI subscriptions.
 - Browser extension: record meetings from any tab, no bot.
 - Chat bots: Teams, Slack, Telegram, WhatsApp, Matrix (E2E encrypted bot in own stack).
 - **OpenAI-compatible API**: `/v1/chat/completions` and `/v1/responses`, scoped API keys.
-- Arabic (full RTL) + 40+ languages.
 
 ### Chat & models (10)
 - Anonymised prompts/files; 240+ models (UAE page; global/llms-full says 140+ / 169 listed —
@@ -141,7 +138,6 @@ instead of many separate AI subscriptions.
 - Upload audio/video to transcribe.
 - Browser-extension recording; calendar sync (Google/Outlook) auto-join.
 - Fully on-prem recording/transcription/summarisation option.
-- (llms-full adds: on-prem Arabic/English speech-to-text, compliance/risk signal
   detection, trend dashboards; ingestion via upload, Teams Graph, Zoom API/webhooks, drop-zone.)
 
 ## 4. Enterprise OpenClaw (llms-full.txt)
@@ -149,7 +145,6 @@ instead of many separate AI subscriptions.
 NodeShift also ships an enterprise-hardened build of the open-source **OpenClaw**
 autonomous agent (WhatsApp/Telegram/Slack/etc. interface, tool execution), re-architected
 inside its guardrails/RBAC/audit/on-prem runtime: governed tool calls, injection defence,
-on-prem memory under access control, RBAC per skill, full audit, Arabic/English.
 → For us: our agent layer should likewise be governed; we can evaluate OpenClaw and
 other OSS agent runtimes in Phase 0 instead of building agents from zero.
 

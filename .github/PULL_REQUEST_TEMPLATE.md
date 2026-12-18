@@ -11,7 +11,7 @@
 - [ ] Fail-closed preserved: detection failure stops the request (tested)
 - [ ] README status table + affected docs updated in this PR
 - [ ] `docs/THIRD_PARTY.md` updated if a dependency was added (licence checked)
-- [ ] EN/AR strings updated together (if user-facing text changed)
+- [ ] Strings updated (if user-facing text changed)
 - [ ] Clean-room: no code/copy/assets/branding copied from any closed product
 
 ## Screenshots / demo

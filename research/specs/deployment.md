@@ -209,7 +209,6 @@ Section: `Every client, pointed at your server.` Example server name:
   usage data in cloud mode.
 - Multi-node / HA behaviour of Postgres, Redis, object storage in Helm.
 - Minimum disk size, IOPS, GPU support matrix for specific local models.
-- Arabic/English UI of the installer and admin console.
 - Whether air-gapped updates use an offline bundle or a local registry
   mirror.
 - Exact licence terms (commercial); we do not copy them.
@@ -242,7 +241,7 @@ Non-goals (v1):
 
 | Service | Image (pinned by digest in release) | Role | Notes |
 |---|---|---|---|
-| `web` | our build | Web UI (EN/AR RTL) | Served behind `proxy` |
+| `web` | our build | Web UI | Served behind `proxy` |
 | `proxy` | `caddy` or `nginx` (one choice) | TLS termination, single entry | TLS cert from own file, ACME, or internal CA |
 | `gateway` | our build | OpenAI-compatible API, model routing, masking in front, restore behind | Only service in the `egress` network |
 | `detect` | our build | PII detection + anonymization lab API | No external network |
@@ -570,7 +569,6 @@ connection.
   never claim a level we do not produce.
 - Windows install: support Docker Desktop only (not Windows Server
   containers). State clearly in docs.
-- Translation of installer and admin console to Arabic: strings extraction
   in MVP, full translation before v0.1.0 tag.
 - Air-gapped default model: which model and size to bundle (licence +
   disk size)? Proposal: choose one permissive 7–8B model + one embedding

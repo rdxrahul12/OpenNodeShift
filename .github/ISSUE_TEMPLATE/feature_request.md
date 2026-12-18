@@ -11,7 +11,7 @@ labels: enhancement
 
 ## Proposal
 
-<!-- The smallest version that solves it. Note EN/AR impact. -->
+<!-- The smallest version that solves it. -->
 
 ## Alternatives considered
 

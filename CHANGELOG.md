@@ -241,7 +241,6 @@ built and ran with all four services healthy (verified 2026-12-17).
 - No login/SSO, SIEM export, USD pricing, budget alert thresholds or budget
   persistence across restarts.
 - No demo GIF yet.
-- Arabic is not supported in the UI or NER in this release.
 
 ### Upgrade / run
 
