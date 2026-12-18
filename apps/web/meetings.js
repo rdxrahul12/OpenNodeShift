@@ -469,7 +469,43 @@
         if (seg.withheld) {
           row.appendChild(el("span", "seg-text seg-withheld", "Withheld by policy."));
         } else {
-          row.appendChild(el("span", "seg-text", seg.text || seg.text_masked || ""));
+          var textSpan = el("span", "seg-text", seg.text || seg.text_masked || "");
+          row.appendChild(textSpan);
+          var editBtn = el("button", "small", "Edit");
+          editBtn.type = "button";
+          row.appendChild(editBtn);
+          editBtn.addEventListener("click", function () {
+            var area = document.createElement("textarea");
+            area.value = seg.text || seg.text_masked || "";
+            area.rows = 2;
+            area.style.width = "100%";
+            row.replaceChild(area, textSpan);
+            editBtn.disabled = true;
+            var saveBtn = el("button", "small", "Save");
+            saveBtn.type = "button";
+            row.appendChild(saveBtn);
+            var cancelBtn = el("button", "small", "Cancel");
+            cancelBtn.type = "button";
+            row.appendChild(cancelBtn);
+            saveBtn.addEventListener("click", function () {
+              saveBtn.disabled = true;
+              api("/api/v1/meetings/" + encodeURIComponent(m.id) + "/segments/" + encodeURIComponent(seg.id), {
+                method: "PATCH",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ text: area.value }),
+              })
+                .then(function () { return openMeeting(m.id, null, true); })
+                .catch(function (err) {
+                  saveBtn.disabled = false;
+                  if (typeof renStatus !== "undefined") {
+                    setStatus(renStatus, err.message || "Could not edit the segment.", true);
+                  }
+                });
+            });
+            cancelBtn.addEventListener("click", function () {
+              openMeeting(m.id, null, true);
+            });
+          });
         }
         transcriptBox.appendChild(row);
       });

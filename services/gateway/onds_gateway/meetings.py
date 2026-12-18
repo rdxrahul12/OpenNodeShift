@@ -755,6 +755,7 @@ class MeetingService:
             if self._screen(entry["text_masked"] or text, actor, meeting, i) == "block":
                 entry["withheld"] = True
                 self._guardrail_blocked(actor, meeting["id"], entry["seq"], "file")
+            entry["embedding"] = _embed_text(entry["text_masked"] or text)
             segments.append(entry)
         meeting["segments"] = segments
         self._changed()
@@ -1145,6 +1146,40 @@ class MeetingService:
         self._changed()
         return self._public_meeting(meeting)
 
+    def edit_segment(self, actor: str, meeting_id: str, segment_id: str, text: Any,
+                     is_admin: bool = False) -> dict[str, Any]:
+        """Edit one transcript segment's text (transcript text editing).
+
+        The raw text is updated. When the detection service is available the
+        masked copy is rebuilt so model-facing text stays masked; otherwise
+        the previous masked copy is kept. Editing does not re-run summary or
+        action items."""
+        meeting = self._get_editable(actor, meeting_id, is_admin)
+        if not isinstance(text, str) or not text.strip() or len(text) > 5000:
+            raise MeetingError("invalid_request", "segment text must be 1-5000 characters.", 400)
+        seg = next((s for s in meeting.get("segments") or [] if s.get("id") == segment_id), None)
+        if seg is None:
+            raise MeetingError("not_found", "The transcript segment was not found.", 404)
+        seg["text"] = text.strip()
+        masked = seg.get("text_masked") or ""
+        if self.detect is not None:
+            try:
+                res = self.detect.anonymize(self.workspace_id, "meeting:" + meeting_id,
+                                            text.strip(), source="file")
+                masked = str(res.get("masked_text") or text.strip())
+            except Exception:
+                pass
+        seg["text_masked"] = masked
+        seg["embedding"] = _embed_text(masked or text.strip())
+        seg["edited_by"] = actor
+        seg["edited_at"] = _iso(_now())
+        meeting["updated_at"] = _iso(_now())
+        self._emit("segment_edited", actor, meeting_id,
+                   extra={"meeting_id": meeting_id, "segment_id": segment_id,
+                          "chars": len(text.strip())})
+        self._changed()
+        return {"object": "transcript_segment", **self._public_segment(seg)}
+
     def update_action_item(self, actor: str, meeting_id: str, item_id: str, fields: dict[str, Any],
                            is_admin: bool = False) -> dict[str, Any]:
         meeting = self._get_editable(actor, meeting_id, is_admin)
@@ -1367,12 +1402,17 @@ class MeetingService:
                 if mode == "keyword":
                     if not keyword_hit:
                         continue
-                elif mode == "semantic":
-                    score = _cosine(query_vec, _embed_text(masked))
+                seg_vec = seg.get("embedding")
+                if not isinstance(seg_vec, list) or len(seg_vec) != len(query_vec):
+                    seg_vec = _embed_text(masked)
+                elif mode in ("semantic", "hybrid"):
+                    pass
+                if mode == "semantic":
+                    score = _cosine(query_vec, seg_vec)
                     if score < SEMANTIC_MIN_SCORE:
                         continue
                 else:  # hybrid
-                    sim = _cosine(query_vec, _embed_text(masked))
+                    sim = _cosine(query_vec, seg_vec)
                     if keyword_hit:
                         score = 1.0
                     elif sim >= SEMANTIC_MIN_SCORE:

@@ -2975,6 +2975,8 @@ class GatewayHandler(BaseHTTPRequestHandler):
                 payload = cfg.meetings.edit_summary(actor, parts[0], body.get("text"), is_admin=is_admin)
             elif len(parts) == 3 and parts[1] == "action-items":
                 payload = cfg.meetings.update_action_item(actor, parts[0], parts[2], body, is_admin=is_admin)
+            elif len(parts) == 3 and parts[1] == "segments":
+                payload = cfg.meetings.edit_segment(actor, parts[0], parts[2], body.get("text"), is_admin=is_admin)
             else:
                 self._admin_error(404, "not_found", "Not found.", request_id, "not_found_error")
                 return

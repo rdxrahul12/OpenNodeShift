@@ -4,7 +4,7 @@
 
 ### Added
 
-- **Phase 4 completion (meetings, bots, hardening)**:
+- **Phase 4 partial (meetings, bots, hardening)**:
   - Meetings: ingest tokens for drop-zone/API uploads without an API key
     (`POST /api/v1/meetings/ingest`; hash stored, shown once, optional expiry,
     revoke); background job queue (`enqueue`/`background` upload field,
@@ -78,12 +78,14 @@
 
 ### Known limits (still Planned)
 
-- Meetings: the page has no transcript text editing (speaker rename only); no
-  drop-zone/ingest tokens, no
-  calendar/Teams/Zoom capture, no diarisation, no semantic/vector search, no
-  background job queue, action-item due dates are kept as text only, uploads
-  are buffered in memory, and recordings are not encrypted at rest beyond the
-  volume.
+- Meetings: transcript segment text is now editable in the page (PATCH /api/v1/meetings/{id}/segments/{seg}); speaker rename remains available.
+  Remaining meeting gaps: no automatic calendar/Teams/Zoom capture; speaker
+  split is a pause-gap heuristic (not neural diarisation); semantic search uses
+  local hashed embeddings (no meeting vector index); action-item due dates are
+  also kept as text; uploads are buffered in memory; recordings are not
+  encrypted at rest beyond the volume. Drop-zone/ingest tokens, diarisation,
+  semantic/hybrid search, the background queue and due-date parsing to `due_at`
+  were added later (see Phase 4 partial above).
 - Phase 4 limits: no automatic calendar/Teams/Zoom capture, no browser
   extension, no native apps, speaker split is a pause-gap heuristic (not a
   neural diarisation model), meeting semantic search uses local hashed
