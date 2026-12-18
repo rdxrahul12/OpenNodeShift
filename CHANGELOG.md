@@ -68,15 +68,42 @@
   creation time (not after the connector snapshot is saved), and webhook
   trigger secrets now save the connector secret snapshot on create, rotate and
   delete so they decrypt after a restart.
+- **Phase 3 completion (2026-12-18)**:
+  - Agent queue and recovery: run leases (`attempt`, `lease_owner`,
+    `lease_until`), `process_queue` worker loop (`ONDS_AGENTS_WORKER=1`),
+    transient provider retries (default backoff 2 s and 8 s), masked checkpoints
+    after each step, runs left `running` flagged `interrupted` on restart or
+    lease expiry, and `POST /api/v1/runs/{id}/resume` from the last checkpoint.
+    A mutating call with no saved result fails closed as
+    `side_effect_state_unknown`. Cancelling a parent run cancels active children.
+  - Sub-agents: the `run_subagent` tool is offered for `nested_agents_json` and
+    starts child runs with `parent_run_id`, `depth`, `root_run_id` and trigger
+    `agent`. Limits: depth 3, 5 children per run, 10 in a chain. Refusal codes:
+    `subagent_not_allowed`, `subagent_depth_exceeded`, `subagent_fanout_exceeded`,
+    `subagent_cross_workspace_denied`.
+  - Workflow steps execute in order: `agent_task` (model loop with tools
+    narrowed to the agent allowlist), `ask_approval` (approval queue with
+    `step_id` and `next_on_deny`), `tool` (connector action through the approval
+    pipeline) and `emit` (platform event); `next_on_failure` routes failures.
+  - Chat slash commands: `/run` lists visible agents; `/run <name|id|@alias>`
+    starts an agent run with trigger `chat` and returns `agent_run` in the
+    response (streaming and non-streaming).
+  - Vector table: chunk vectors move to the `onds_vectors` table in SQLite
+    (`ONDS_VECTOR_STORE=sqlite` with `ONDS_STATE_PATH`) or Postgres
+    (`ONDS_DATABASE_URL`) so they stay out of the JSON state snapshot; the JSON
+    snapshot keeps vectors when no table is configured.
+  - 9 new tests (`tests/test_phase3_complete.py`): workflow approval/deny, chat
+    slash commands, sub-agent tree and limits, retries, queue leases, checkpoint
+    resume, side-effect fail-closed and the vector table. Full suite: 127 tests
+    (120 pass locally, 7 Postgres tests skip without a DB); all 127 passed
+    against a live Postgres 16 database on 2026-12-18 (temporary container,
+    removed after the run).
 
 ### Known limits (still Planned)
 
-- No worker queue: agent runs execute synchronously in the request or scheduler
-  thread; no resume-from-checkpoint for interrupted runs.
-- Sub-agent calls, workflow step execution and chat slash commands are stored
-  or validated where noted but not executed by the runner yet.
 - Embeddings are local hash vectors by default; a semantic model needs an
   OpenAI-compatible endpoint (`ONDS_EMBEDDING_URL`).
+- The web UI for the new Phase 3 features has not been viewed in a browser.
 
 ## v0.1.0 — 2026-12-17
 

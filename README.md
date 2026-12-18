@@ -22,9 +22,11 @@ English · [العربية](README.ar.md) · [Docs](docs/PLAN.md) · [Goal](GOAL
 > MCP (HTTP + allowlisted stdio) and OpenAPI (JSON + YAML) connectors with human
 > approvals; native connectors (GitHub, Slack, Jira, Notion, Nextcloud); OAuth
 > (authorization code + PKCE); projects; optional JSON snapshot persistence
-> (SQLite or Postgres); and an agent runner with manual, chat, schedule, webhook
-> and event triggers, approvals and output checks. The suite has 118 tests
-> (6 Postgres tests skip without a database; 112 run locally and pass; all 118
+> (SQLite or Postgres); a separate vector table for chunk vectors; and an agent
+> runner with manual, chat, schedule, webhook and event triggers, approvals,
+> output checks, workflow steps, sub-agents, chat `/run` commands, run leases,
+> retries and checkpoint resume. The suite has 127 tests
+> (7 Postgres tests skip without a database; 120 run locally and pass; all 127
 > passed against a live Postgres 16 database on 2026-12-18). Everything
 > else marked **Planned** below is not built yet — we never show a demo or a command
 > that does not work today. The Docker Compose stack and live Postgres tests
@@ -71,13 +73,13 @@ Status is honest. **Planned** means designed in [`GOAL.md`](GOAL.md), not built 
 | Multi-model gateway — `/v1/chat/completions`, `/v1/responses` + `/v1/models`; echo, OpenAI-compatible, Anthropic and Google adapters | **MVP core, partial**: streaming (SSE), stored responses, per-key rate limits, token budgets; no Auto mode model choice or USD pricing yet |
 | Admin — workspaces, roles, SSO, usage/cost, budgets, audit log to SIEM | **MVP core, partial**: roles, access matrix, audit query and JSON/CSV export, usage summary, token budgets with admin keys; no login/SSO, cost pricing, alert thresholds or SIEM export yet |
 | OpenAI-compatible API (`/v1/chat/completions`, `/v1/responses`) | **MVP core**: chat completions, responses, streaming, stored responses, models list; platform `/api/v1` partial (audit, roles, access matrix, usage, budgets, knowledge bases, connectors, approvals) |
-| Knowledge base (RAG) with citations | **Phase 3 MVP**: ingest TXT/MD/CSV/HTML/DOCX/PPTX/XLSX (PDF best-effort), chunking, hash embeddings plus optional OpenAI-compatible embedding endpoint (`ONDS_EMBEDDING_URL`), hybrid retrieval, citations `[n]`, permission trim before scoring, guardrail screen, masked chunks in the prompt, marker check. Projects add instructions, default model and a KB scope |
+| Knowledge base (RAG) with citations | **Phase 3 MVP**: ingest TXT/MD/CSV/HTML/DOCX/PPTX/XLSX (PDF best-effort), chunking, hash embeddings plus optional OpenAI-compatible embedding endpoint (`ONDS_EMBEDDING_URL`), hybrid retrieval, citations `[n]`, permission trim before scoring, guardrail screen, masked chunks in the prompt, marker check. Projects add instructions, default model and a KB scope. Optional vector table (`ONDS_VECTOR_STORE`, SQLite or Postgres `onds_vectors`) keeps vectors outside the JSON snapshot |
 | Connectors (MCP servers, OpenAPI import, native tools) + approval before writes | **Phase 3 MVP**: MCP over Streamable HTTP and allowlisted stdio (`ONDS_MCP_STDIO_ALLOWLIST`), OpenAPI 3.x JSON and YAML import (preview + confirm), native GitHub / Slack / Jira / Notion / Nextcloud manifests, OAuth authorization code + PKCE with token refresh, allow/ask/block levels, approvals API, encrypted secret store, egress allowlist, audit events |
 | Optional Phase 3 persistence | JSON snapshots in `onds_state` via SQLite (`ONDS_STATE_PATH`) or Postgres (`ONDS_DATABASE_URL`); memory only when neither is set. Set `ONDS_SECRET_KEY` so connector secrets stay decryptable after restart |
-| Tests from SPEC examples | **MVP core + Phase 3 MVP**: 118 tests (`python -m unittest discover -s tests`); 112 pass locally and 6 Postgres tests skip without a database; all 118 passed against live Postgres 16 on 2026-12-18 (including Phase 3 state snapshots and agent restart) |
-| Agents on schedule / webhook / event, with human approvals | **Phase 3 MVP**: agent versions, manual/chat/schedule/webhook/event triggers, cron with time zone and 15-minute misfire policy, HMAC webhook with replay window and idempotency, event allowlists and loop block, run history, connector tool calls through approvals, output check, auto-pause after 3 failures. In-process runner; no worker queue, sub-agent calls or chat slash command yet |
-| Meeting assistant — record, transcribe, summarise, action items | Planned (phase 3) |
-| Deployment — Docker one-server, Kubernetes/Helm, air-gapped, hybrid | Planned (MVP → phase 3) |
+| Tests from SPEC examples | **MVP core + Phase 3 MVP**: 127 tests (`python -m unittest discover -s tests`); 120 pass locally and 7 Postgres tests skip without a database; all 127 passed against live Postgres 16 on 2026-12-18 |
+| Agents on schedule / webhook / event, with human approvals | **Phase 3 MVP**: agent versions, manual/chat/schedule/webhook/event triggers, cron with time zone and 15-minute misfire policy, HMAC webhook with replay window and idempotency, event allowlists and loop block, run history, connector tool calls through approvals, output check, auto-pause after 3 failures, workflow steps (`agent_task`, `ask_approval`, `tool`, `emit`), sub-agent calls with depth/fanout limits, chat `/run` command, run leases, transient retries and resume from checkpoint (`POST /api/v1/runs/{id}/resume`) |
+| Meeting assistant — record, transcribe, summarise, action items | Planned (phase 4) |
+| Deployment — Docker one-server, Kubernetes/Helm, air-gapped, hybrid | Planned (phase 4) |
 | Web app | **MVP core, minimal**: English chat page at `http://127.0.0.1:8080/`. No admin screens yet |
 | Desktop / mobile apps, chat bots, browser extension | Planned (later) |
 | Audit log — one row per request, counts and hashes only, no raw PII | **MVP core** (JSON lines file) |
@@ -191,9 +193,12 @@ not decrypt after a restart. `ONDS_ALLOW_LOCAL_CONNECTORS=1` allows
 
 Other Phase 3 settings: `ONDS_MCP_STDIO_ALLOWLIST` (comma-separated command names
 allowed for stdio MCP; empty means stdio is off), `ONDS_AGENTS_SCHEDULER=1`
-(starts the in-process cron ticker every 30 s), `ONDS_EMBEDDING_URL` /
-`ONDS_EMBEDDING_MODEL` / `ONDS_EMBEDDING_KEY` (optional OpenAI-compatible
-embeddings; falls back to local hash vectors).
+(starts the in-process cron ticker every 30 s), `ONDS_AGENTS_WORKER=1` (starts
+the queue worker loop), `ONDS_VECTOR_STORE` (`json` keeps vectors in the
+snapshot; `sqlite` uses an `onds_vectors` table with `ONDS_STATE_PATH`;
+Postgres uses `onds_vectors` automatically when `ONDS_DATABASE_URL` is set),
+`ONDS_EMBEDDING_URL` / `ONDS_EMBEDDING_MODEL` / `ONDS_EMBEDDING_KEY` (optional
+OpenAI-compatible embeddings; falls back to local hash vectors).
 
 ```bash
 # Create a knowledge base and add a text document (admin key)
@@ -242,7 +247,13 @@ stdio MCP: `POST /api/v1/mcp-servers` with `{"name":"...","transport":"stdio","c
 `POST /api/v1/agents/{id}/triggers/{tid}/rotate-secret`, `POST /api/hooks/{endpoint_token}`
 (HMAC-SHA256 `X-ONDS-Signature` and `X-ONDS-Delivery`), `POST /api/v1/events/{type}`,
 `POST /api/v1/agents/{id}/pause` and `/resume`. Connector actions inside a run
-use the same approval queue.
+use the same approval queue. Chat slash commands: send `/run` to list the agents
+the key can see, or `/run <name|id|@alias>` to start an agent run from chat.
+Workflow steps accept `id`, `name`, `kind` (`agent_task`, `ask_approval`, `tool`,
+`emit`), `instructions`, `tools_json`, `action`, `args_json`, `event_type` and
+`next_on_success` / `next_on_deny` / `next_on_failure`. Sub-agents are called
+through the `run_subagent` tool when their id is in `nested_agents_json`.
+Interrupted runs resume with `POST /api/v1/runs/{id}/resume`.
 
 Run the tests:
 
@@ -263,7 +274,7 @@ Read the full plan and research:
 - [ ] **Phase 0** — REA tool setup, name/licence final check *(REA set up and verified; manual GitHub UI steps pending)*
 - [ ] **Phase 1** — Feature SPECs from observed public behaviour *(anonymization, guardrails, model gateway + chat, admin/RBAC/audit, connectors + MCP, 10 SPEC documents covering 9 prompt areas done: anonymization, guardrails, models + chat, admin/RBAC/audit, connectors + MCP, agents, meetings, deployment, API; MVP core started)*
 - [x] **Phase 2 (MVP core)** — v0.1.0: detection + local English NER, gateway (chat, responses, streaming, echo/OpenAI-compatible/Anthropic/Google), guardrails probes, English web chat page, admin API (roles, access matrix, audit query/export, usage, budgets, rate limits), Postgres maps encrypted at rest, audit log, tests. Docker Compose and live Postgres verified. Still planned: SSO, SIEM export, USD pricing, demo GIF
-- [x] **Phase 3 (MVP)** — knowledge base, connectors, agents with approvals *(knowledge base with citations and permission filtering; projects; MCP HTTP + allowlisted stdio; OpenAPI JSON + YAML; native GitHub/Slack/Jira/Notion/Nextcloud; OAuth PKCE with refresh; approvals; optional SQLite/Postgres snapshot persistence; agent runner with triggers, output checks and auto-pause. Still open: worker queue, sub-agents and chat slash command, semantic vector store beyond the OpenAI-compatible adapter)*
+- [x] **Phase 3 (MVP)** — knowledge base, connectors, agents with approvals *(knowledge base with citations and permission filtering; projects; MCP HTTP + allowlisted stdio; OpenAPI JSON + YAML; native GitHub/Slack/Jira/Notion/Nextcloud; OAuth PKCE with refresh; approvals; optional SQLite/Postgres snapshot persistence; vector table; agent runner with triggers, workflow steps, sub-agents, chat `/run`, output checks, auto-pause, run leases, retries and checkpoint resume)*
 - [ ] **Phase 4** — meetings, clients, Helm/Kubernetes, air-gapped hardening
 - [ ] **Phase 5** — vibe-coding agent, native apps, more connectors
 

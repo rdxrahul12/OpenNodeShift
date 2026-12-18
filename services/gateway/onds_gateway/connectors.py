@@ -1624,7 +1624,7 @@ class ConnectorService:
         return {k: ap.get(k) for k in (
             "id", "object", "status", "connector_id", "action_key", "tool_name", "actor",
             "args_preview", "args_sha256", "created_at", "expires_at", "decided_by",
-            "decided_at", "trigger", "turn_id")}
+            "decided_at", "trigger", "turn_id", "kind", "run_id", "step_id")}
 
     def _new_approval(self, actor: str, con: dict[str, Any], act: dict[str, Any], args: dict[str, Any],
                       trigger: str, turn_id: str | None, request_id: str | None,
@@ -1655,11 +1655,41 @@ class ConnectorService:
             "decided_at": None,
             "executed_at": None,
             "run_id": run_id,
+            "kind": "connector_action",
+            "step_id": None,
         }
         self.approvals[ap_id] = ap
         self._emit("approvals", "requested", actor, "approval", ap_id, extra={
             "approval_id": ap_id, "connector_id": con["id"], "action_key": act["action_key"],
             "args_sha256": digest, "args_keys": sorted(args.keys()),
+            "expires_at": ap["expires_at"], "trigger": trigger,
+        }, request_id=request_id)
+        self._changed()
+        return ap
+
+    def create_step_approval(self, actor: str, run_id: str, step_id: str, tool_name: str,
+                             description: str, trigger: str = "agent", turn_id: str | None = None,
+                             request_id: str | None = None) -> dict[str, Any]:
+        """Create an approval for a workflow ask_approval step (no connector action)."""
+        ap_id = "app_" + secrets.token_hex(6)
+        created = _now()
+        masked = self._mask_text(str(description or "Approval needed"), "approval_" + ap_id)
+        ttl = self.approval_ttl * 16 if trigger in ("schedule", "webhook", "event", "agent") else self.approval_ttl
+        ap = {
+            "id": ap_id, "object": "approval_request", "status": "pending",
+            "workspace_id": self.workspace_id, "kind": "step_approval",
+            "connector_id": None, "action_key": step_id, "tool_name": tool_name,
+            "actor": actor, "args": {}, "args_sha256": _sha256(_canonical({})),
+            "args_preview": {"description": masked},
+            "trigger": trigger, "turn_id": turn_id,
+            "created_at": _iso(created), "created_ts": created,
+            "expires_at": _iso(created + ttl), "expires_ts": created + ttl,
+            "decided_by": None, "decided_at": None, "executed_at": None,
+            "run_id": run_id, "step_id": step_id,
+        }
+        self.approvals[ap_id] = ap
+        self._emit("approvals", "requested", actor, "approval", ap_id, extra={
+            "approval_id": ap_id, "run_id": run_id, "step_id": step_id,
             "expires_at": ap["expires_at"], "trigger": trigger,
         }, request_id=request_id)
         self._changed()
@@ -1729,6 +1759,33 @@ class ConnectorService:
         if _now() > ap["expires_ts"]:
             self._expire(ap)
             raise ConnectorError("approval_expired", "This approval request has expired.", 409)
+        if ap.get("kind") == "step_approval":
+            if decision == "deny":
+                ap["status"] = "denied"
+                ap["decided_by"] = actor
+                ap["decided_at"] = _iso(_now())
+                self._emit("approvals", "denied", actor, "approval", ap["id"], decision="denied",
+                           reason_code="denied_by_user", extra={
+                               "approval_id": ap["id"], "run_id": ap.get("run_id"),
+                               "step_id": ap.get("step_id"), "decided_by": actor,
+                           }, request_id=request_id)
+                self._notify_approval(ap, "denied", None)
+                self._changed()
+                return 200, {"status": "denied", "approval": self.public_approval(ap),
+                             "message": "User denied this step."}
+            if ap.get("executed_at") is not None:
+                raise ConnectorError("already_decided", "This approval already ran.", 409)
+            ap["status"] = "approved"
+            ap["decided_by"] = actor
+            ap["decided_at"] = _iso(_now())
+            ap["executed_at"] = _now()
+            self._emit("approvals", "approved", actor, "approval", ap["id"], extra={
+                "approval_id": ap["id"], "run_id": ap.get("run_id"),
+                "step_id": ap.get("step_id"), "decided_by": actor, "trigger": ap.get("trigger"),
+            }, request_id=request_id)
+            self._notify_approval(ap, "approved", {"result": {"content": ""}})
+            self._changed()
+            return 200, {"status": "approved", "approval": self.public_approval(ap)}
         con = self._connector(ap["connector_id"])
         act = con["actions"].get(ap["action_key"])
         if act is None:

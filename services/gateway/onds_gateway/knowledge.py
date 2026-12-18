@@ -331,12 +331,14 @@ class KnowledgeStore:
     def __init__(self, workspace_id: str = "default",
                  on_change: Callable[[dict[str, Any]], None] | None = None,
                  initial: dict[str, Any] | None = None,
-                 embedding: dict[str, Any] | None = None) -> None:
+                 embedding: dict[str, Any] | None = None,
+                 vector_store: Any = None) -> None:
         self.workspace_id = workspace_id
         self.on_change = on_change
         self.kbs: dict[str, dict[str, Any]] = {}
         self.documents: dict[str, dict[str, Any]] = {}
         self.embedding = embedding or {}
+        self.vector_store = vector_store
         self.last_embedding = "hashed"
         if isinstance(initial, dict):
             self.kbs = initial.get("kbs") if isinstance(initial.get("kbs"), dict) else {}
@@ -350,7 +352,14 @@ class KnowledgeStore:
         docs: dict[str, Any] = {}
         for doc_id, doc in self.documents.items():
             copy = dict(doc)
-            copy["chunks"] = [{**c, "token_set": sorted(c.get("token_set") or [])} for c in doc.get("chunks") or []]
+            chunks = []
+            for c in doc.get("chunks") or []:
+                item = {**c, "token_set": sorted(c.get("token_set") or [])}
+                if self.vector_store is not None:
+                    # Vectors live in the vector table, not in the JSON snapshot.
+                    item.pop("vector", None)
+                chunks.append(item)
+            copy["chunks"] = chunks
             docs[doc_id] = copy
         return {"kbs": self.kbs, "documents": docs}
 
@@ -469,6 +478,11 @@ class KnowledgeStore:
         self.kbs.pop(kb_id, None)
         for doc_id in [d["id"] for d in self.documents.values() if d["kb_id"] == kb_id]:
             self.documents.pop(doc_id, None)
+        if self.vector_store is not None:
+            try:
+                self.vector_store.delete_kb(self.workspace_id, kb_id)
+            except Exception:
+                pass
         self._changed()
         return True
 
@@ -538,6 +552,16 @@ class KnowledgeStore:
             }
             chunks.append(chunk)
         doc["chunks"] = chunks
+        if self.vector_store is not None:
+            try:
+                self.vector_store.upsert_chunks(self.workspace_id, [
+                    {"chunk_id": c["chunk_id"], "document_id": doc["id"], "kb_id": kb_id,
+                     "vector": c["vector"], "embedding_model": c.get("embedding_model")}
+                    for c in chunks
+                ])
+            except Exception as exc:
+                self.documents.pop(doc["id"], None)
+                raise KnowledgeError("vector_store_unavailable", "The vector store could not be reached.", 503) from exc
         doc["status"] = "ready"
         self._changed()
         return doc
@@ -559,6 +583,11 @@ class KnowledgeStore:
         self._kb(kb_id)
         self._doc(kb_id, doc_id)
         self.documents.pop(doc_id, None)
+        if self.vector_store is not None:
+            try:
+                self.vector_store.delete_document(self.workspace_id, doc_id)
+            except Exception:
+                pass
         self._changed()
         return True
 
@@ -594,7 +623,8 @@ class KnowledgeStore:
         q_tokens = _tokens(query)
         q_set = set(q_tokens)
         q_vec = self.embed_texts([query])[0]
-        candidates = []
+        # Permission trim first: only allowed chunks go on to scoring.
+        allowed_chunks: list[tuple[dict[str, Any], dict[str, Any], dict[str, Any]]] = []
         for kb in self.kbs.values():
             if kb["workspace_id"] != self.workspace_id:
                 continue
@@ -603,7 +633,6 @@ class KnowledgeStore:
             for doc in self.documents.values():
                 if doc["kb_id"] != kb["id"] or doc["status"] != "ready":
                     continue
-                # Permission trim: skip before any scoring work.
                 if kb["id"] in grants:
                     doc_allowed = doc.get("allowed_users") is None or actor in doc["allowed_users"]
                 else:
@@ -611,25 +640,38 @@ class KnowledgeStore:
                 if not doc_allowed:
                     continue
                 for chunk in doc["chunks"]:
-                    if q_set:
-                        overlap = len(q_set & chunk["token_set"])
-                        coverage = overlap / len(q_set)
-                    else:
-                        coverage = 0.0
-                    cos = sum(a * b for a, b in zip(q_vec, chunk["vector"]))
-                    score = round(0.6 * coverage + 0.4 * max(0.0, cos), 4)
-                    if score < kb["min_score"]:
-                        continue
-                    candidates.append({
-                        "score": score,
-                        "kb_id": kb["id"],
-                        "kb_name": kb["name"],
-                        "document_id": doc["id"],
-                        "filename": doc["filename"],
-                        "location": dict(chunk["location"]),
-                        "chunk_id": chunk["chunk_id"],
-                        "text": chunk["text"],
-                    })
+                    allowed_chunks.append((kb, doc, chunk))
+        vector_map: dict[str, list[float]] = {}
+        if self.vector_store is not None:
+            try:
+                vector_map = self.vector_store.get_vectors(
+                    self.workspace_id, [c["chunk_id"] for _, _, c in allowed_chunks]) or {}
+            except Exception:
+                vector_map = {}
+        candidates = []
+        for kb, doc, chunk in allowed_chunks:
+            vec = vector_map.get(chunk["chunk_id"]) or chunk.get("vector")
+            if not vec:
+                continue
+            if q_set:
+                overlap = len(q_set & chunk["token_set"])
+                coverage = overlap / len(q_set)
+            else:
+                coverage = 0.0
+            cos = sum(a * b for a, b in zip(q_vec, vec))
+            score = round(0.6 * coverage + 0.4 * max(0.0, cos), 4)
+            if score < kb["min_score"]:
+                continue
+            candidates.append({
+                "score": score,
+                "kb_id": kb["id"],
+                "kb_name": kb["name"],
+                "document_id": doc["id"],
+                "filename": doc["filename"],
+                "location": dict(chunk["location"]),
+                "chunk_id": chunk["chunk_id"],
+                "text": chunk["text"],
+            })
         candidates.sort(key=lambda c: (-c["score"], c["document_id"], c["chunk_id"]))
         picked = candidates[:max(0, top_k)]
         out = []

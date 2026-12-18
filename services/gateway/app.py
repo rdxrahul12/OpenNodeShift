@@ -78,10 +78,22 @@ def build_config() -> GatewayConfig:
         "model": os.environ.get("ONDS_EMBEDDING_MODEL", "").strip() or "embedding-1",
         "api_key": os.environ.get("ONDS_EMBEDDING_KEY", ""),
     }
+    vector_store = None
+    vector_mode = os.environ.get("ONDS_VECTOR_STORE", "").strip().lower()
+    if vector_mode not in ("json", "none", "off", "memory"):
+        try:
+            if db_url:
+                from onds_gateway.vectors import PostgresVectorStore
+                vector_store = PostgresVectorStore(db_url)
+            elif os.environ.get("ONDS_STATE_PATH") and vector_mode in ("sqlite", "table"):
+                from onds_gateway.vectors import SQLiteVectorStore
+                vector_store = SQLiteVectorStore(os.environ["ONDS_STATE_PATH"])
+        except Exception:
+            vector_store = None
     knowledge = KnowledgeStore(
         workspace_id=workspace_id,
         on_change=lambda data: state.save("knowledge", data), initial=state.load("knowledge"),
-        embedding=embedding,
+        embedding=embedding, vector_store=vector_store,
     )
     connectors = ConnectorService(
         workspace_id=workspace_id,
@@ -131,11 +143,16 @@ def build_config() -> GatewayConfig:
 
 def main() -> None:
     cfg = build_config()
-    if os.environ.get("ONDS_AGENTS_SCHEDULER", "").lower() in ("1", "true", "yes") and cfg.agents is not None:
+    scheduler_on = os.environ.get("ONDS_AGENTS_SCHEDULER", "").lower() in ("1", "true", "yes")
+    worker_on = os.environ.get("ONDS_AGENTS_WORKER", "").lower() in ("1", "true", "yes")
+    if (scheduler_on or worker_on) and cfg.agents is not None:
         def _loop() -> None:
             while True:
                 try:
-                    cfg.agents.tick_schedules()
+                    if scheduler_on:
+                        cfg.agents.tick_schedules()
+                    if worker_on:
+                        cfg.agents.process_queue()
                 except Exception:
                     pass
                 time.sleep(30)

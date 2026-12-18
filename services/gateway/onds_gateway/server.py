@@ -13,6 +13,7 @@ the provider is never called with raw text.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import secrets
@@ -789,6 +790,9 @@ class GatewayHandler(BaseHTTPRequestHandler):
             or self.headers.get("X-ONDS-Conversation-Id")
             or "default"
         )[:128]
+        if cfg.agents is not None and self._maybe_chat_agent_command(
+                cfg, request_id, actor, model, conversation_id, messages, stream, started, base_headers):
+            return
         params = {k: body.get(k) for k in ("temperature", "top_p", "max_tokens", "max_completion_tokens", "stop", "response_format") if k in body}
         if "max_completion_tokens" in params and "max_tokens" not in params:
             params["max_tokens"] = params.pop("max_completion_tokens")
@@ -806,6 +810,133 @@ class GatewayHandler(BaseHTTPRequestHandler):
             knowledge_base_ids=body.get("knowledge_base_ids") if isinstance(body.get("knowledge_base_ids"), list) else None,
             connector_ids=body.get("connector_ids") if isinstance(body.get("connector_ids"), list) else None,
         )
+
+    def _maybe_chat_agent_command(self, cfg: GatewayConfig, request_id: str, actor: str,
+                                  model: str, conversation_id: str, messages: list[Any],
+                                  stream: bool, started: float, base_headers: dict[str, str]) -> bool:
+        """Handle chat slash commands: `/run <agent>` and `/agents`."""
+        if cfg.agents is None:
+            return False
+        last: dict[str, Any] | None = None
+        for m in reversed(messages):
+            if isinstance(m, dict) and m.get("role") == "user":
+                last = m
+                break
+        if last is None:
+            return False
+        content = last.get("content")
+        if isinstance(content, list):
+            content = " ".join(str(p.get("text") or "") for p in content
+                               if isinstance(p, dict) and p.get("type") == "text")
+        if not isinstance(content, str):
+            return False
+        text = content.strip()
+        if not (text == "/run" or text.startswith("/run ") or text.startswith("/run@")
+                or text == "/agents" or text.startswith("/agents ")):
+            return False
+        parts = text.split(None, 1)
+        cmd = parts[0]
+        arg = parts[1].strip() if len(parts) > 1 else ""
+        if cmd.startswith("/run@"):
+            arg = cmd[len("/run@"):] + ((" " + arg) if arg else "")
+            cmd = "/run"
+        visible = cfg.agents.list_agents(actor, False)
+        target: dict[str, Any] | None = None
+        outcome: dict[str, Any] | None = None
+        run: dict[str, Any] | None = None
+        if not arg or cmd == "/agents":
+            lines = ["Available agents:"]
+            for a in visible:
+                lines.append(f"- {a['name']} ({a['id']}) [{a['status']}]")
+            if not visible:
+                lines = ["No agents are available to you."]
+            reply = "\n".join(lines)
+        else:
+            q = arg.lstrip("@").strip()
+            ql = q.lower()
+            matches = [a for a in visible if a["id"] == q or a["name"].lower() == ql]
+            if not matches:
+                alias_matches = []
+                for trig in cfg.agents.triggers.values():
+                    if trig.get("kind") != "chat" or not trig.get("enabled", True):
+                        continue
+                    if (trig.get("alias") or "").lower() != ql:
+                        continue
+                    a = next((x for x in visible if x["id"] == trig.get("agent_id")), None)
+                    if a is not None:
+                        alias_matches.append(a)
+                matches = alias_matches
+            if not matches:
+                name_matches = [a for a in visible if ql in a["name"].lower()]
+                if len(name_matches) == 1:
+                    matches = name_matches
+                elif len(name_matches) > 1:
+                    self._send_json(400, _error_body("ambiguous_agent",
+                                                     "More than one agent matches that name.",
+                                                     "invalid_request_error"), base_headers)
+                    return True
+            if not matches:
+                self._send_json(404, _error_body("agent_not_found",
+                                                 "No agent with that name is available to you.",
+                                                 "not_found_error"), base_headers)
+                return True
+            target = matches[0]
+            idem = "chat_" + hashlib.sha256((conversation_id + ":" + text).encode("utf-8")).hexdigest()
+            try:
+                outcome = cfg.agents.run_agent(actor, target["id"], trigger="chat", payload=text,
+                                               payload_kind="chat", idempotency_key=idem)
+            except Exception as exc:
+                code = getattr(exc, "code", "agent_run_failed")
+                http = int(getattr(exc, "http", 400) or 400)
+                self._send_json(http, _error_body(str(code), "The agent could not run.",
+                                                  "invalid_request_error"), base_headers)
+                return True
+            run = outcome["run"]
+            status = run.get("status")
+            if status == "succeeded":
+                reply = str(run.get("output") or "")
+            elif status == "blocked" or run.get("error_code") == "result_withheld":
+                reply = "Result withheld by policy."
+            elif status == "waiting_approval":
+                reply = "Approval needed before this run can continue. Run id: " + str(run["id"])
+            else:
+                reply = "Run ended with status " + str(status) + "."
+                if run.get("error_code"):
+                    reply += " (" + str(run["error_code"]) + ")"
+        model_used = model
+        if model == "auto" and cfg.provider is not None and cfg.provider.name == "echo":
+            model_used = cfg.echo_model
+        response_id = "chatcmpl-" + secrets.token_hex(12)
+        created = int(time.time())
+        response: dict[str, Any] = {
+            "id": response_id, "object": "chat.completion", "created": created,
+            "model": model_used,
+            "choices": [{"index": 0, "message": {"role": "assistant", "content": reply},
+                         "finish_reason": "stop"}],
+            "usage": {},
+        }
+        if target is not None and run is not None and outcome is not None:
+            response["agent_run"] = {k: run.get(k) for k in (
+                "id", "agent_id", "status", "error_code", "approval_id", "trigger",
+                "depth", "parent_run_id", "root_run_id")}
+            response["agent_run"]["object"] = "agent_run"
+            response["agent_run"]["duplicate"] = bool(outcome.get("duplicate"))
+        extra: dict[str, Any] = {"agent_command": cmd}
+        if target is not None and run is not None:
+            extra.update({"agent_id": target["id"], "agent_run_id": run["id"]})
+        self._audit(cfg, request_id, actor, conversation_id, model, model_used, 200, "allowed", None,
+                    started, {}, path="/v1/chat/completions", extra=extra)
+        if stream:
+            self._start_sse(base_headers)
+            self._sse_data({"id": response_id, "object": "chat.completion.chunk", "created": created,
+                            "model": model_used, "choices": [{"index": 0,
+                            "delta": {"role": "assistant", "content": reply}, "finish_reason": None}]})
+            self._sse_data({"id": response_id, "object": "chat.completion.chunk", "created": created,
+                            "model": model_used, "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]})
+            self._sse_done()
+        else:
+            self._send_json(200, response, base_headers)
+        return True
 
     # ------------------------------------------------------ responses requests
 
@@ -1823,6 +1954,9 @@ class GatewayHandler(BaseHTTPRequestHandler):
                 parts = [p for p in path[len("/api/v1/runs"):].split("/") if p]
                 if len(parts) == 2 and parts[1] == "cancel":
                     out = cfg.agents.cancel_run(actor, parts[0], is_admin)
+                    self._send_platform_json(200, out, request_id)
+                elif len(parts) == 2 and parts[1] == "resume":
+                    out = cfg.agents.resume_run(actor, parts[0], is_admin)
                     self._send_platform_json(200, out, request_id)
                 else:
                     self._admin_error(404, "not_found", "Not found.", request_id, "not_found_error")
