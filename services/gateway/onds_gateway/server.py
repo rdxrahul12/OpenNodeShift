@@ -2789,6 +2789,9 @@ class GatewayHandler(BaseHTTPRequestHandler):
         if path == "/api/v1/meetings/ingest":
             self._handle_meeting_ingest(request_id)
             return
+        if path == "/api/v1/meetings/capture":
+            self._handle_meeting_capture(request_id)
+            return
         actor, is_admin, ok = self._platform_actor(request_id)
         if not ok:
             return
@@ -2963,6 +2966,29 @@ class GatewayHandler(BaseHTTPRequestHandler):
             self._send_platform_json(code, out, request_id)
         except Exception as exc:
             self._meetings_error(request_id, exc)
+
+    def _handle_meeting_capture(self, request_id: str) -> None:
+        cfg = self.cfg
+        if cfg.meetings is None:
+            self._meetings_unavailable(request_id)
+            return
+        actor, is_admin, ok = self._platform_actor(request_id)
+        if not ok:
+            return
+        body = self._read_json_body(request_id)
+        if body is None:
+            return
+        try:
+            out = cfg.meetings.capture(
+                actor, body.get("url"), title=body.get("title"),
+                language_hint=body.get("language"), visibility=body.get("visibility") or "private",
+                project_id=body.get("project_id"), enqueue=bool(body.get("enqueue")),
+                is_admin=is_admin)
+            code = 200 if out.get("duplicate") else (202 if out.get("status") == "queued" else 201)
+            self._send_platform_json(code, out, request_id)
+        except Exception as exc:
+            self._meetings_error(request_id, exc)
+        return
 
     def _handle_meetings_patch(self, path: str) -> None:
         request_id = "req_" + secrets.token_hex(8)

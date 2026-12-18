@@ -210,3 +210,113 @@ class PostgresVectorStore:
                                 (workspace_id, kb_id))
         except Exception:
             pass
+
+
+class SQLiteMeetingVectorStore:
+    def __init__(self, sqlite_path: str) -> None:
+        self.path = sqlite_path
+        conn = sqlite3.connect(self.path)
+        try:
+            with conn:
+                conn.execute(
+                    """CREATE TABLE IF NOT EXISTS onds_meeting_vectors (
+                        workspace_id TEXT NOT NULL,
+                        meeting_id TEXT NOT NULL,
+                        segment_id TEXT NOT NULL,
+                        embedding_model TEXT,
+                        dim INTEGER NOT NULL,
+                        vector TEXT NOT NULL,
+                        PRIMARY KEY (workspace_id, segment_id)
+                    )"""
+                )
+                conn.execute("CREATE INDEX IF NOT EXISTS onds_mv_meeting ON onds_meeting_vectors (workspace_id, meeting_id)")
+        finally:
+            conn.close()
+
+    def upsert_segments(self, workspace_id: str, meeting_id: str, rows: list[dict[str, Any]]) -> None:
+        if not rows:
+            return
+        conn = sqlite3.connect(self.path)
+        try:
+            with conn:
+                for row in rows:
+                    vec = [float(v) for v in row["vector"]]
+                    conn.execute(
+                        """INSERT INTO onds_meeting_vectors (workspace_id, meeting_id, segment_id, embedding_model, dim, vector)
+                           VALUES (?, ?, ?, ?, ?, ?)
+                           ON CONFLICT (workspace_id, segment_id) DO UPDATE SET
+                             meeting_id = excluded.meeting_id,
+                             embedding_model = excluded.embedding_model,
+                             dim = excluded.dim,
+                             vector = excluded.vector""",
+                        (workspace_id, meeting_id, str(row["segment_id"]), str(row.get("embedding_model") or ""),
+                         len(vec), json.dumps(vec)),
+                    )
+        finally:
+            conn.close()
+
+    def delete_meeting(self, workspace_id: str, meeting_id: str) -> None:
+        conn = sqlite3.connect(self.path)
+        try:
+            with conn:
+                conn.execute("DELETE FROM onds_meeting_vectors WHERE workspace_id = ? AND meeting_id = ?",
+                             (workspace_id, meeting_id))
+        finally:
+            conn.close()
+
+
+class PostgresMeetingVectorStore:
+    def __init__(self, database_url: str) -> None:
+        self.database_url = database_url
+        import psycopg
+        with psycopg.connect(self.database_url, autocommit=True) as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """CREATE TABLE IF NOT EXISTS onds_meeting_vectors (
+                        workspace_id TEXT NOT NULL,
+                        meeting_id TEXT NOT NULL,
+                        segment_id TEXT NOT NULL,
+                        embedding_model TEXT,
+                        dim INTEGER NOT NULL,
+                        vector JSONB NOT NULL,
+                        updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+                        PRIMARY KEY (workspace_id, segment_id)
+                    )"""
+                )
+                cur.execute("CREATE INDEX IF NOT EXISTS onds_mv_meeting ON onds_meeting_vectors (workspace_id, meeting_id)")
+
+    def _connect(self):
+        import psycopg
+        return psycopg.connect(self.database_url, autocommit=True)
+
+    def upsert_segments(self, workspace_id: str, meeting_id: str, rows: list[dict[str, Any]]) -> None:
+        if not rows:
+            return
+        try:
+            with self._connect() as conn:
+                with conn.cursor() as cur:
+                    for row in rows:
+                        vec = [float(v) for v in row["vector"]]
+                        cur.execute(
+                            """INSERT INTO onds_meeting_vectors (workspace_id, meeting_id, segment_id, embedding_model, dim, vector)
+                               VALUES (%s, %s, %s, %s, %s, %s::jsonb)
+                               ON CONFLICT (workspace_id, segment_id) DO UPDATE SET
+                                 meeting_id = EXCLUDED.meeting_id,
+                                 embedding_model = EXCLUDED.embedding_model,
+                                 dim = EXCLUDED.dim,
+                                 vector = EXCLUDED.vector,
+                                 updated_at = now()""",
+                            (workspace_id, meeting_id, str(row["segment_id"]), str(row.get("embedding_model") or ""),
+                             len(vec), json.dumps(vec)),
+                        )
+        except Exception:
+            pass
+
+    def delete_meeting(self, workspace_id: str, meeting_id: str) -> None:
+        try:
+            with self._connect() as conn:
+                with conn.cursor() as cur:
+                    cur.execute("DELETE FROM onds_meeting_vectors WHERE workspace_id = %s AND meeting_id = %s",
+                                (workspace_id, meeting_id))
+        except Exception:
+            pass

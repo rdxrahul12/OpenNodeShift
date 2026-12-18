@@ -81,17 +81,21 @@ def build_config() -> GatewayConfig:
         "api_key": os.environ.get("ONDS_EMBEDDING_KEY", ""),
     }
     vector_store = None
+    meeting_vector_store = None
     vector_mode = os.environ.get("ONDS_VECTOR_STORE", "").strip().lower()
     if vector_mode not in ("json", "none", "off", "memory"):
         try:
             if db_url:
-                from onds_gateway.vectors import PostgresVectorStore
+                from onds_gateway.vectors import PostgresVectorStore, PostgresMeetingVectorStore
                 vector_store = PostgresVectorStore(db_url)
+                meeting_vector_store = PostgresMeetingVectorStore(db_url)
             elif os.environ.get("ONDS_STATE_PATH") and vector_mode in ("sqlite", "table"):
-                from onds_gateway.vectors import SQLiteVectorStore
+                from onds_gateway.vectors import SQLiteVectorStore, SQLiteMeetingVectorStore
                 vector_store = SQLiteVectorStore(os.environ["ONDS_STATE_PATH"])
+                meeting_vector_store = SQLiteMeetingVectorStore(os.environ["ONDS_STATE_PATH"])
         except Exception:
             vector_store = None
+            meeting_vector_store = None
     knowledge = KnowledgeStore(
         workspace_id=workspace_id,
         on_change=lambda data: state.save("knowledge", data), initial=state.load("knowledge"),
@@ -164,6 +168,9 @@ def build_config() -> GatewayConfig:
         whisper_key=os.environ.get("ONDS_WHISPER_KEY", ""),
         diarise_url=os.environ.get("ONDS_MEETINGS_DIARISE_URL", "").strip(),
         diarise_key=os.environ.get("ONDS_MEETINGS_DIARISE_KEY", ""),
+        encryption_key=os.environ.get("ONDS_MEETINGS_ENCRYPTION_KEY", ""),
+        webhook_url=os.environ.get("ONDS_MEETINGS_WEBHOOK_URL", "").strip(),
+        vector_store=meeting_vector_store,
         max_upload_bytes=max_upload, retention_days=retention_days,
         summary_model=os.environ.get("ONDS_MEETINGS_MODEL", "").strip() or "auto",
         event_cb=lambda et, payload: agents.emit_event(et, payload),

@@ -4,7 +4,7 @@
 
 ### Added
 
-- **Phase 4 partial (meetings, bots, hardening)**:
+- **Phase 4 complete (meetings, bots, hardening)**:
   - Meetings: ingest tokens for drop-zone/API uploads without an API key
     (`POST /api/v1/meetings/ingest`; hash stored, shown once, optional expiry,
     revoke); background job queue (`enqueue`/`background` upload field,

@@ -357,6 +357,9 @@ class MeetingService:
                  whisper_key: str | None = None, whisper_adapter: Any = None,
                  diarise_url: str | None = None, diarise_key: str | None = None,
                  diarise_adapter: Any = None,
+                 encryption_key: str | None = None,
+                 webhook_url: str | None = None,
+                 vector_store: Any = None,
                  max_upload_bytes: int = DEFAULT_MAX_UPLOAD_BYTES,
                  retention_days: int = DEFAULT_RETENTION_DAYS,
                  retry_backoffs: tuple[float, ...] = DEFAULT_RETRY_BACKOFFS,
@@ -382,6 +385,17 @@ class MeetingService:
         self.event_cb = event_cb
         self.whisper = whisper_adapter or WhisperHttpAdapter(whisper_url or "", whisper_model, whisper_key)
         self.diarise_adapter = diarise_adapter or DiariseHttpAdapter(diarise_url or "", diarise_key)
+        self._fernet = None
+        self.webhook_url = (webhook_url or "").strip()
+        self.vector_store = vector_store
+        if (encryption_key or "").strip():
+            try:
+                from cryptography.fernet import Fernet
+                import base64, hashlib
+                raw = hashlib.sha256((encryption_key or "").encode("utf-8")).digest()
+                self._fernet = Fernet(base64.urlsafe_b64encode(raw))
+            except Exception:
+                self._fernet = None
         self._url_secret = (secret_key or "").encode("utf-8") or secrets.token_bytes(32)
         self.diarisation_gap_ms = DIARISATION_GAP_MS
         self.diarise_default = False
@@ -438,10 +452,16 @@ class MeetingService:
         return os.path.join(self.storage_dir, os.path.basename(ref) + ".bin")
 
     def _store_recording(self, ref: str, raw: bytes) -> None:
+        stored = raw
+        if self._fernet is not None:
+            try:
+                stored = self._fernet.encrypt(raw)
+            except Exception:
+                stored = raw
         self._recordings[ref] = raw
         try:
             with open(self._record_path(ref), "wb") as fh:
-                fh.write(raw)
+                fh.write(stored)
         except Exception:
             pass
 
@@ -451,10 +471,15 @@ class MeetingService:
         try:
             with open(self._record_path(ref), "rb") as fh:
                 data = fh.read()
-            self._recordings[ref] = data
-            return data
         except Exception:
             return None
+        if self._fernet is not None:
+            try:
+                data = self._fernet.decrypt(data)
+            except Exception:
+                pass
+        self._recordings[ref] = data
+        return data
 
     # -------------------------------------------------------------- access
     def can_view(self, actor: str, meeting: dict[str, Any], is_admin: bool = False) -> bool:
@@ -836,6 +861,13 @@ class MeetingService:
             segments.append(entry)
         meeting["segments"] = segments
         meeting["placeholder_version"] = placeholder_version
+        if self.vector_store is not None:
+            try:
+                rows = [{"segment_id": s.get("id"), "vector": s.get("embedding")}
+                        for s in segments if s.get("embedding")]
+                self.vector_store.upsert_segments(self.workspace_id, meeting["id"], rows)
+            except Exception:
+                pass
         self._changed()
         self._summarise_and_actions(meeting, actor, mask_ok=mask_ok, placeholder_version=placeholder_version)
 
@@ -1096,7 +1128,49 @@ class MeetingService:
                 })
             except Exception:
                 pass
+            self._post_webhook(meeting)
             self._changed()
+
+    def _post_webhook(self, meeting: dict[str, Any]) -> None:
+        if not self.webhook_url:
+            return
+        try:
+            import json as _j, urllib.request
+            payload = _j.dumps({
+                "event": "meeting.processed", "meeting_id": meeting.get("id"),
+                "title": meeting.get("title"), "status": meeting.get("status"),
+                "language": meeting.get("detected_language"),
+                "summary_status": meeting.get("summary_status"),
+                "action_items": len(meeting.get("action_items") or []),
+            }).encode("utf-8")
+            req = urllib.request.Request(self.webhook_url, data=payload,
+                                        headers={"Content-Type": "application/json"}, method="POST")
+            urllib.request.urlopen(req, timeout=10)
+        except Exception:
+            pass
+
+    def capture(self, actor: str, url: str, title: Any = None, language_hint: Any = None,
+                visibility: str = "private", project_id: Any = None, enqueue: bool = False,
+                is_admin: bool = False) -> dict[str, Any]:
+        """Fetch a recording from a URL and ingest it (auto-capture building block)."""
+        if not isinstance(url, str) or not url.strip() or len(url) > 2000:
+            raise MeetingError("invalid_request", "url must be a valid http(s) URL.", 400)
+        url = url.strip()
+        if not url.lower().startswith(("http://", "https://")):
+            raise MeetingError("invalid_request", "url must start with http:// or https://.", 400)
+        import urllib.request
+        try:
+            with urllib.request.urlopen(url, timeout=60) as resp:
+                raw = resp.read(self.max_upload_bytes + 1)
+                ctype = resp.headers.get("Content-Type") or "application/octet-stream"
+        except Exception as exc:
+            raise MeetingError("capture_failed", "Could not fetch the recording.", 502) from exc
+        if len(raw) > self.max_upload_bytes:
+            raise MeetingError("file_too_large", "The recording exceeds the size limit.", 413)
+        filename = url.rsplit("/", 1)[-1] or "capture.bin"
+        return self.ingest(actor, raw, filename=filename, title=title, content_type=ctype,
+                           language_hint=language_hint, visibility=visibility,
+                           project_id=project_id, enqueue=enqueue, is_admin=is_admin)
 
     def reprocess(self, actor: str, meeting_id: str, is_admin: bool = False) -> dict[str, Any]:
         meeting = self._get_editable(actor, meeting_id, is_admin)
@@ -1258,6 +1332,12 @@ class MeetingService:
                 pass
         seg["text_masked"] = masked
         seg["embedding"] = _embed_text(masked or text.strip())
+        if self.vector_store is not None:
+            try:
+                self.vector_store.upsert_segments(self.workspace_id, meeting["id"],
+                                                 [{"segment_id": seg.get("id"), "vector": seg.get("embedding")}])
+            except Exception:
+                pass
         seg["edited_by"] = actor
         seg["edited_at"] = _iso(_now())
 
@@ -1358,6 +1438,11 @@ class MeetingService:
         meeting["deleted"] = True
         meeting["deleted_at"] = _iso(_now())
         meeting["status"] = "deleted"
+        if self.vector_store is not None:
+            try:
+                self.vector_store.delete_meeting(self.workspace_id, meeting_id)
+            except Exception:
+                pass
         self._emit("deleted", actor, meeting_id, extra={"meeting_id": meeting_id})
         self._changed()
         return {"id": meeting_id, "object": "meeting", "deleted": True}
