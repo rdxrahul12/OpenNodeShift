@@ -1,5 +1,5 @@
 <!doctype html>
-<!-- OpenNodeShift — minimal web chat UI (AGPL-3.0-or-later) -->
+<!-- OpenNodeShift — web chat UI (AGPL-3.0-or-later) -->
 <html lang="en" dir="ltr">
 <head>
   <meta charset="utf-8">
@@ -9,13 +9,22 @@
 </head>
 <body>
   <header class="topbar">
-    <div class="brand">OpenNodeShift</div>
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true"></span>
+      <span>OpenNodeShift</span>
+    </div>
     <div class="controls">
-      <button id="settings-btn" type="button" class="ghost">Settings</button>
+      <button id="knowledge-btn" type="button" class="ghost pill" aria-expanded="false" aria-controls="knowledge-panel">
+        Knowledge <span id="kb-count" class="count is-zero">0</span>
+      </button>
+      <button id="approvals-btn" type="button" class="ghost pill" aria-expanded="false" aria-controls="approvals-panel">
+        Approvals <span id="approvals-count" class="count is-zero">0</span>
+      </button>
+      <button id="settings-btn" type="button" class="ghost pill" aria-expanded="false" aria-controls="settings">Settings</button>
     </div>
   </header>
 
-  <section id="settings" class="settings hidden">
+  <section id="settings" class="settings hidden" aria-label="Settings">
     <label class="field">
       <span>API key</span>
       <input id="api-key" type="password" autocomplete="off" placeholder="onds_sk_...">
@@ -25,8 +34,19 @@
       <select id="model"></select>
     </label>
     <button id="save-btn" type="button">Save</button>
-    <p id="settings-error" class="error hidden"></p>
+    <p id="settings-error" class="error hidden" role="alert"></p>
   </section>
+
+  <section id="knowledge-panel" class="popover hidden" aria-label="Knowledge bases">
+    <div class="panel-head">
+      <h2>Knowledge bases</h2>
+      <button id="kb-close" type="button" class="icon ghost" aria-label="Close knowledge bases">×</button>
+    </div>
+    <p class="panel-note">Pick one or more sources. Answers show a citation chip for each file used.</p>
+    <div id="kb-list" class="list"></div>
+  </section>
+
+  <section id="selected-kbs" class="kb-bar hidden" aria-label="Selected knowledge bases"></section>
 
   <main id="chat" class="chat" aria-live="polite"></main>
 
@@ -37,6 +57,17 @@
       <button id="send" type="submit">Send</button>
     </form>
   </footer>
+
+  <aside id="approvals-panel" class="side-panel hidden" aria-label="Approvals">
+    <div class="panel-head">
+      <h2>Approvals</h2>
+      <button id="approvals-close" type="button" class="icon ghost" aria-label="Close approvals">×</button>
+    </div>
+    <p class="panel-note">Write, send, delete and pay actions wait here for a person to approve or deny.</p>
+    <p id="approvals-need-key" class="panel-note hidden">Add your API key in Settings to see your approval requests.</p>
+    <div id="approvals-list" class="list"></div>
+    <p id="approvals-status" class="status-line hidden" role="status"></p>
+  </aside>
 
   <script src="/app.js"></script>
 </body>

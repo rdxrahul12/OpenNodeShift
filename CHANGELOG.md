@@ -1,5 +1,78 @@
 # Changelog
 
+## Unreleased — Phase 3 (2026-12-17)
+
+### Added
+
+- **Knowledge base (RAG)** (`onds_gateway/knowledge.py`): knowledge bases,
+  document ingest (TXT/MD/CSV/HTML/DOCX/PPTX/XLSX, best-effort PDF), chunking,
+  local hashed embeddings, hybrid keyword + vector retrieval, citations with
+  file name and page/slide/sheet, document and knowledge-base allow lists
+  trimmed before scoring. Admin API under `/api/v1/knowledge-bases` (create,
+  list, upload, list documents, delete, query). Chat and `/v1/responses` accept
+  `knowledge_base_ids`; chunks are screened at stage `knowledge_base`, masked
+  through the detection service, wrapped as untrusted text, and returned as a
+  `citations` list. Markers with no source in the turn are removed
+  (`citations_removed` warning).
+- **Connectors** (`onds_gateway/connectors.py`): generic MCP servers
+  (Streamable HTTP JSON-RPC `initialize`, `tools/list`, `tools/call`; tool
+  annotations are hints only; changed tools return to `pending_review`;
+  server-initiated requests are refused) and OpenAPI 3.0/3.1 JSON import
+  (two-step preview + confirm, local `$ref` only, deprecated/multipart/external
+  refs excluded, re-import keeps unchanged tools). Effective levels
+  `allow`/`ask`/`block` with organisation minimum; unattended triggers cannot
+  allow send/delete/pay. Approvals API with argument hash binding, one-time
+  execution, deny memory per turn and expiry. Encrypted in-memory secret store
+  (`ONDS_SECRET_KEY`), egress host allowlist, private/loopback/metadata IP
+  block, response size caps, masked approval previews, guardrail screen on tool
+  results, audit events with hashes/keys only. Chat accepts `connector_ids` and
+  returns `tool_results` for model-proposed tool calls.
+- **Web chat page** (`apps/web`): zinc hairline theme from the UI rules, a
+  knowledge base picker (chips for selected sources, saved in the browser),
+  citation chips under answers, and an Approvals panel to approve or deny
+  pending actions. New route `GET /api/v1/knowledge-bases/available` lists the
+  knowledge bases a chat key may read.
+- **Connector and knowledge completion**: OpenAPI YAML input through a small
+  stdlib subset parser (`yamlmini.py`); native connectors for GitHub, Slack,
+  Jira, Notion and Nextcloud (`native.py`, our own request manifests with
+  overrideable `base_url`); allowlisted stdio MCP transport with subprocess
+  JSON-RPC; OAuth authorization code + PKCE S256 with hashed state TTL, token
+  exchange and refresh; optional OpenAI-compatible embeddings endpoint with a
+  local hash-vector fallback.
+- **Persistence** (`persistence.py`): optional JSON snapshots in `onds_state`
+  via SQLite (`ONDS_STATE_PATH`) or Postgres (`ONDS_DATABASE_URL`); memory only
+  when neither is set. Covers knowledge, connectors, approvals, encrypted
+  connector secrets, projects and agents. Set `ONDS_SECRET_KEY` so secrets stay
+  decryptable after a restart.
+- **Projects** (`projects.py`): name, description, instructions, default model,
+  KB ids and member ids. `project_id` in a chat request adds trusted
+  instructions to the system prompt, uses the project default model for `auto`,
+  and scopes retrieval to the project's knowledge bases.
+- **Agents** (`agents.py`): versioned agent definitions, manual/chat/schedule/
+  webhook/event triggers, cron in an IANA time zone with a 15-minute misfire
+  policy, HMAC webhook signature with replay window, body limit, schema check,
+  secret rotation overlap and idempotency, event allowlist with loop block, run
+  history and stats, connector tool calls through approvals with a listener
+  that resumes or fails the run, strict output-check contract, auto-pause after
+  3 consecutive failures. A `tool_calls` loop with up to 30 steps runs inside
+  the gateway process; cron ticks through an optional thread
+  (`ONDS_AGENTS_SCHEDULER=1`).
+- API routes: `/api/v1/projects`, `/api/v1/agents`, `/api/v1/agent-templates`,
+  `/api/v1/runs/{id}`, `/api/v1/events/{type}`, `/api/hooks/{endpoint_token}`,
+  `/api/v1/connectors/native`, `/api/v1/connectors/{id}/oauth/start` and the
+  public `/api/v1/connectors/oauth/callback`.
+- 12 new tests (`tests/test_phase3_finish.py`); the full suite has 116 tests
+  (112 pass locally, 4 Postgres tests skip without a DB).
+
+### Known limits (still Planned)
+
+- No worker queue: agent runs execute synchronously in the request or scheduler
+  thread; no resume-from-checkpoint for interrupted runs.
+- Sub-agent calls, workflow step execution and chat slash commands are stored
+  or validated where noted but not executed by the runner yet.
+- Embeddings are local hash vectors by default; a semantic model needs an
+  OpenAI-compatible endpoint (`ONDS_EMBEDDING_URL`).
+
 ## v0.1.0 — 2026-12-17
 
 First MVP core release. All checks below were run locally on Python 3.12. The

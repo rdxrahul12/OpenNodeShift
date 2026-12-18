@@ -15,6 +15,13 @@ from onds_gateway.guardrails_client import GuardrailClient  # noqa: E402
 from onds_gateway.adapters import AnthropicProvider, GoogleProvider  # noqa: E402
 from onds_gateway.providers import EchoProvider, OpenAICompatProvider  # noqa: E402
 from onds_gateway.server import GatewayConfig, make_server  # noqa: E402
+from onds_gateway.knowledge import KnowledgeStore  # noqa: E402
+from onds_gateway.connectors import ConnectorService  # noqa: E402
+from onds_gateway.persistence import StateStore  # noqa: E402
+from onds_gateway.projects import ProjectStore  # noqa: E402
+from onds_gateway.agents import AgentService  # noqa: E402
+import threading  # noqa: E402
+import time  # noqa: E402
 
 
 def build_config() -> GatewayConfig:
@@ -61,27 +68,78 @@ def build_config() -> GatewayConfig:
         root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
         default_web = os.path.join(root, "apps", "web")
         web_dir = default_web if os.path.isdir(default_web) else ""
-    return GatewayConfig(
+    workspace_id = os.environ.get("ONDS_WORKSPACE_ID", "default")
+    detect = DetectClient(os.environ.get("ONDS_DETECT_URL", "http://127.0.0.1:8010"))
+    guardrails = GuardrailClient(os.environ.get("ONDS_GUARDRAILS_URL", "http://127.0.0.1:8020"))
+    audit = AuditLog(os.environ.get("ONDS_AUDIT_LOG", "audit.jsonl"), database_url=db_url)
+    state = StateStore(db_url, os.environ.get("ONDS_STATE_PATH") or None)
+    embedding = {
+        "url": os.environ.get("ONDS_EMBEDDING_URL", "").strip(),
+        "model": os.environ.get("ONDS_EMBEDDING_MODEL", "").strip() or "embedding-1",
+        "api_key": os.environ.get("ONDS_EMBEDDING_KEY", ""),
+    }
+    knowledge = KnowledgeStore(
+        workspace_id=workspace_id,
+        on_change=lambda data: state.save("knowledge", data), initial=state.load("knowledge"),
+        embedding=embedding,
+    )
+    connectors = ConnectorService(
+        workspace_id=workspace_id,
+        detect=detect,
+        guardrails=guardrails,
+        audit_cb=audit.write,
+        allow_local_hosts=os.environ.get("ONDS_ALLOW_LOCAL_CONNECTORS", "").lower() in ("1", "true", "yes"),
+        approval_ttl=int(os.environ.get("ONDS_APPROVAL_TTL", "900") or 900),
+        secret_key_b64=os.environ.get("ONDS_SECRET_KEY") or None,
+        on_change=lambda data: state.save("connectors", data), initial=state.load("connectors"),
+        stdio_allowlist=[c.strip() for c in os.environ.get("ONDS_MCP_STDIO_ALLOWLIST", "").split(",") if c.strip()],
+    )
+    projects = ProjectStore(workspace_id=workspace_id,
+                            on_change=lambda data: state.save("projects", data),
+                            initial=state.load("projects"))
+    cfg = GatewayConfig(
         web_dir=web_dir or None,
         admin_keys=admin_keys,
         api_keys=keys,
         allowed_models=models,
-        detect=DetectClient(os.environ.get("ONDS_DETECT_URL", "http://127.0.0.1:8010")),
+        detect=detect,
         provider=provider,
-        audit=AuditLog(os.environ.get("ONDS_AUDIT_LOG", "audit.jsonl"), database_url=db_url),
+        audit=audit,
         usage=UsageMeter(db_url) if db_url else None,
-        workspace_id=os.environ.get("ONDS_WORKSPACE_ID", "default"),
+        workspace_id=workspace_id,
         echo_model=echo_model,
-        guardrails=GuardrailClient(os.environ.get("ONDS_GUARDRAILS_URL", "http://127.0.0.1:8020")),
+        guardrails=guardrails,
         guard_fail_mode=os.environ.get("ONDS_GUARD_FAIL_MODE", "closed"),
         outbound_screening=os.environ.get("ONDS_OUTBOUND_SCREENING", "").lower() in ("1", "true", "yes"),
         route_stickiness=os.environ.get("ONDS_ROUTE_STICKINESS", "1").lower() in ("1", "true", "yes"),
         rate_limit_rpm=int(os.environ.get("ONDS_RATE_LIMIT_RPM", "0") or 0),
+        knowledge=knowledge,
+        connectors=connectors,
+        projects=projects,
     )
+    agents = AgentService(
+        workspace_id=workspace_id, provider=provider, detect=detect, guardrails=guardrails,
+        knowledge=knowledge, connectors=connectors, projects=projects, allowed_models=models,
+        audit_cb=audit.write, guard_fail_mode=os.environ.get("ONDS_GUARD_FAIL_MODE", "closed"),
+        on_change=lambda data: state.save("agents", data), initial=state.load("agents"),
+        secret_key_b64=os.environ.get("ONDS_SECRET_KEY") or None,
+    )
+    connectors.approval_listener = agents.on_approval
+    cfg.agents = agents
+    return cfg
 
 
 def main() -> None:
     cfg = build_config()
+    if os.environ.get("ONDS_AGENTS_SCHEDULER", "").lower() in ("1", "true", "yes") and cfg.agents is not None:
+        def _loop() -> None:
+            while True:
+                try:
+                    cfg.agents.tick_schedules()
+                except Exception:
+                    pass
+                time.sleep(30)
+        threading.Thread(target=_loop, name="onds-scheduler", daemon=True).start()
     host = os.environ.get("ONDS_GATEWAY_HOST", "127.0.0.1")
     port = int(os.environ.get("ONDS_GATEWAY_PORT", "8080"))
     server = make_server(cfg, host=host, port=port)

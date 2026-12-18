@@ -6,9 +6,9 @@ with our AGPL-3.0 licence. Update this file in the same PR that adds the compone
 
 | Component | Used for | Licence | Our use |
 |---|---|---|---|
-| Python 3.12 standard library | Detection service + gateway runtime | PSF License 2.0 | Runtime dependency; no third-party Python packages in MVP |
+| Python 3.12 standard library | Detection service + gateway runtime (HTTP, JSON, SQLite, subprocess, `zoneinfo`, `hmac`) | PSF License 2.0 | Runtime dependency; no third-party Python packages in MVP |
 | `python:3.12-slim` container image | Base for `deploy/compose/Dockerfile.detect`, `Dockerfile.gateway`, `Dockerfile.guardrails` | PSF + Debian licences | Pinned by digest `sha256:5b5fe805...` |
-| `cryptography` 45.0.7 | AES-256-GCM detection-map encryption in Postgres | Apache-2.0 OR BSD-3-Clause | Optional Python package in detect image |
+| `cryptography` 45.0.7 | AES-256-GCM detection-map encryption in Postgres; encrypted in-memory connector secret store when available | Apache-2.0 OR BSD-3-Clause | Optional Python package in detect and gateway images |
 | `psycopg[binary]` 3.2.4 | Postgres persistence for maps, audit, usage | LGPL-3.0 | Optional Python package in detect and gateway images |
 | `spacy` 3.8.21 | Local English NER runtime in detect | MIT | Optional Python package; falls back to heuristic when missing |
 | `en_core_web_sm` 3.8.0 | English NER model weights | MIT | Installed in detect image; model licence verified as MIT |
