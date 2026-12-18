@@ -2768,6 +2768,8 @@ class GatewayHandler(BaseHTTPRequestHandler):
                     offset=int(params.get("offset") or 0), limit=int(params.get("limit") or 100))
             elif len(parts) == 2 and parts[1] == "recording":
                 payload = cfg.meetings.recording_url(actor, parts[0], is_admin=is_admin)
+            elif len(parts) == 2 and parts[1] == "versions":
+                payload = cfg.meetings.versions(actor, parts[0], is_admin=is_admin)
             else:
                 self._admin_error(404, "not_found", "Not found.", request_id, "not_found_error")
                 return
@@ -2831,6 +2833,16 @@ class GatewayHandler(BaseHTTPRequestHandler):
                 return
             try:
                 payload = cfg.meetings.reprocess(actor, parts[0], is_admin=is_admin)
+                self._send_platform_json(200, payload, request_id)
+            except Exception as exc:
+                self._meetings_error(request_id, exc)
+            return
+        if len(parts) == 2 and parts[1] == "ask":
+            body = self._read_json_body(request_id)
+            if body is None:
+                return
+            try:
+                payload = cfg.meetings.ask(actor, parts[0], body.get("question"), is_admin=is_admin)
                 self._send_platform_json(200, payload, request_id)
             except Exception as exc:
                 self._meetings_error(request_id, exc)

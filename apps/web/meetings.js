@@ -402,6 +402,51 @@
     }
     els.detail.appendChild(actionsBox);
 
+    // Ask about this meeting
+    var askBox = el("section", "detail-section");
+    var askHead = el("div", "panel-head");
+    askHead.appendChild(el("h3", null, "Ask about this meeting"));
+    askBox.appendChild(askHead);
+    var askInput = document.createElement("textarea");
+    askInput.rows = 2;
+    askInput.placeholder = "Ask a question about this meeting...";
+    askBox.appendChild(askInput);
+    var askBtn = el("button", "small", "Ask");
+    askBtn.type = "button";
+    askBox.appendChild(askBtn);
+    var askStatus = el("p", "status-line hidden");
+    askStatus.setAttribute("role", "status");
+    askBox.appendChild(askStatus);
+    var askAnswer = el("p", "summary-text hidden");
+    askBox.appendChild(askAnswer);
+    askBtn.addEventListener("click", function () {
+      var q = askInput.value.trim();
+      if (!q) {
+        setStatus(askStatus, "Type a question first.", true);
+        return;
+      }
+      askBtn.disabled = true;
+      api("/api/v1/meetings/" + encodeURIComponent(m.id) + "/ask", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ question: q }),
+      })
+        .then(function (out) {
+          askBtn.disabled = false;
+          askAnswer.textContent = out.answer || "";
+          askAnswer.classList.remove("hidden");
+          if (out.citations && out.citations.length) {
+            askAnswer.textContent += "\n\nSegments: " + out.citations.join(", ");
+          }
+          setStatus(askStatus, "", false);
+        })
+        .catch(function (err) {
+          askBtn.disabled = false;
+          setStatus(askStatus, err.message || "Could not answer.", true);
+        });
+    });
+    els.detail.appendChild(askBox);
+
     // Transcript
     var transcriptBox = el("section", "detail-section");
     var tHead = el("div", "panel-head");

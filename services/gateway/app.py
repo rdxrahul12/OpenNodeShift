@@ -162,6 +162,8 @@ def build_config() -> GatewayConfig:
         whisper_url=os.environ.get("ONDS_WHISPER_URL", "").strip(),
         whisper_model=os.environ.get("ONDS_WHISPER_MODEL", "").strip() or "whisper-1",
         whisper_key=os.environ.get("ONDS_WHISPER_KEY", ""),
+        diarise_url=os.environ.get("ONDS_MEETINGS_DIARISE_URL", "").strip(),
+        diarise_key=os.environ.get("ONDS_MEETINGS_DIARISE_KEY", ""),
         max_upload_bytes=max_upload, retention_days=retention_days,
         summary_model=os.environ.get("ONDS_MEETINGS_MODEL", "").strip() or "auto",
         event_cb=lambda et, payload: agents.emit_event(et, payload),
