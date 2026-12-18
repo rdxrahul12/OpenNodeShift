@@ -287,6 +287,15 @@ class AgentService:
     def _secret_ref(self, trigger_id: str) -> str:
         return f"vault://agents/triggers/{trigger_id}/webhook_secret"
 
+    def _secrets_changed(self) -> None:
+        # Agent webhook secrets live in the shared connector SecretStore, so the
+        # connector snapshot must be saved when one is added, rotated or deleted.
+        if self.connectors is not None and getattr(self.connectors, "on_change", None) is not None:
+            try:
+                self.connectors._changed()
+            except Exception:
+                pass
+
     # ------------------------------------------------------------ agents
     def _validate_agent_fields(self, fields: dict[str, Any], partial: bool = False) -> dict[str, Any]:
         out: dict[str, Any] = {}
@@ -571,6 +580,7 @@ class AgentService:
                 raise AgentError("invalid_request", "payload_schema must be a JSON Schema object.")
             ref = self._secret_ref(tid)
             self.secrets.put(ref, secret_out)
+            self._secrets_changed()
             trig.update({
                 "endpoint_token": endpoint_token, "token_hash": _sha256(endpoint_token),
                 "secret_ref": ref, "previous_secret_ref": None, "previous_secret_until": None,
@@ -642,6 +652,7 @@ class AgentService:
         self._rebuild_webhook_index()
         if trig.get("secret_ref"):
             self.secrets.delete(trig["secret_ref"])
+            self._secrets_changed()
         self._emit("trigger_deleted", actor, "trigger", trigger_id,
                    extra={"agent_id": agent_id, "trigger_id": trigger_id})
         self._changed()
@@ -660,6 +671,7 @@ class AgentService:
             trig["previous_secret_until"] = _iso(_now() + max(0, min(int(overlap_seconds), 86400)))
         new_ref = f"vault://agents/triggers/{trigger_id}/webhook_secret_{secrets.token_hex(3)}"
         self.secrets.put(new_ref, new_secret)
+        self._secrets_changed()
         trig["secret_ref"] = new_ref
         self._emit("webhook_secret_rotated", actor, "trigger", trigger_id,
                    extra={"agent_id": agent_id, "trigger_id": trigger_id,
@@ -898,7 +910,8 @@ class AgentService:
                         args = {}
                     try:
                         code, res = self.connectors.call_tool(actor, name, args, trigger=trigger,
-                                                              turn_id=run["id"], request_id=None)
+                                                              turn_id=run["id"], request_id=None,
+                                                              run_id=run["id"])
                     except ConnectorError as exc:
                         if exc.code in ("result_withheld", "connector.action_blocked"):
                             self._finish_run(run, "blocked", "result_withheld" if exc.code == "result_withheld" else exc.code, actor=actor)
@@ -920,8 +933,9 @@ class AgentService:
                     ap_id = (pending[0].get("approval") or {}).get("id")
                     if ap_id and self.connectors is not None:
                         ap = self.connectors.approvals.get(ap_id)
-                        if ap is not None:
+                        if ap is not None and ap.get("run_id") != run["id"]:
                             ap["run_id"] = run["id"]
+                            self.connectors._changed()
                     run["approval_id"] = ap_id
                     run["pending_calls"] = pending
                     run["status"] = "waiting_approval"

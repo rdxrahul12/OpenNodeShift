@@ -17,6 +17,7 @@ import unittest
 import urllib.error
 import urllib.parse
 import urllib.request
+import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -25,12 +26,24 @@ from test_gateway import ADMIN_KEY, API_KEY, GatewayTestBase  # noqa: E402
 from test_connectors import ToolCallProvider  # noqa: E402
 from onds_gateway.audit import key_id  # noqa: E402
 from onds_gateway.agents import AgentService  # noqa: E402
-from onds_gateway.connectors import ConnectorService  # noqa: E402
+from onds_gateway.connectors import ConnectorError, ConnectorService  # noqa: E402
 from onds_gateway.knowledge import KnowledgeStore  # noqa: E402
 from onds_gateway.persistence import StateStore  # noqa: E402
 from onds_gateway.projects import ProjectStore  # noqa: E402
 from onds_gateway.providers import EchoProvider, Provider, ProviderError  # noqa: E402
 from onds_gateway.yamlmini import parse_yaml  # noqa: E402
+
+DB_URL = (
+    os.environ.get("ONDS_TEST_DATABASE_URL")
+    or os.environ.get("ONDS_DATABASE_URL")
+    or os.environ.get("DATABASE_URL")
+)
+try:
+    import psycopg  # noqa: F401
+
+    _PSYCOPG = True
+except Exception:
+    _PSYCOPG = False
 
 
 class MockState:
@@ -444,6 +457,166 @@ class SqlitePersistenceTests(Phase3FinishBase):
         self.assertEqual([p["name"] for p in projects2.list_for("admin_x", True)], ["Persisted Project"])
         agents2 = AgentService("ws_test", provider=EchoProvider(), initial=store2.load("agents"))
         self.assertEqual([a["name"] for a in agents2.list_agents("admin_x", True)], ["Persisted Agent"])
+
+
+@unittest.skipUnless(DB_URL and _PSYCOPG, "Postgres not available")
+class PostgresPhase3Tests(Phase3FinishBase):
+    def _cleanup(self, *namespaces):
+        try:
+            with psycopg.connect(DB_URL, autocommit=True) as conn:
+                for ns in namespaces:
+                    conn.execute("DELETE FROM onds_state WHERE namespace = %s", (ns,))
+        except Exception:
+            pass
+
+    def test_postgres_schema_upsert_and_namespace_isolation(self):
+        ns = "p3_test_" + uuid.uuid4().hex
+        other = ns + "_other"
+        try:
+            state = StateStore(database_url=DB_URL, namespace=ns)
+            # The migration creates the table and is safe to run again.
+            with psycopg.connect(DB_URL) as conn:
+                cols = dict(conn.execute(
+                    "SELECT column_name, udt_name FROM information_schema.columns "
+                    "WHERE table_name = 'onds_state'").fetchall())
+            self.assertEqual(set(cols), {"namespace", "key", "data", "updated_at"})
+            self.assertEqual(cols["data"], "jsonb")
+            StateStore(database_url=DB_URL, namespace=ns)
+            self.assertIsNone(state.load("missing"))
+            state.save("snapshot", {"a": 1, "items": ["x"], "nested": {"ok": True}})
+            state.save("snapshot", {"a": 2, "items": ["y"], "nested": {"ok": False}})
+            again = StateStore(database_url=DB_URL, namespace=ns)
+            self.assertEqual(again.load("snapshot"), {"a": 2, "items": ["y"], "nested": {"ok": False}})
+            isolated = StateStore(database_url=DB_URL, namespace=other)
+            self.assertIsNone(isolated.load("snapshot"))
+            isolated.save("snapshot", {"a": 99})
+            self.assertEqual(again.load("snapshot")["a"], 2)
+        finally:
+            self._cleanup(ns, other)
+
+    def test_postgres_snapshots_agents_approval_and_secret_decryption(self):
+        ns = "p3_e2e_" + uuid.uuid4().hex
+        key = base64.b64encode(b"p" * 32).decode("ascii")
+        wrong_key = base64.b64encode(b"q" * 32).decode("ascii")
+        cfg = self.gateway_server.cfg
+        try:
+            state = StateStore(database_url=DB_URL, namespace=ns)
+            knowledge = KnowledgeStore("ws_test", on_change=lambda d: state.save("knowledge", d),
+                                       initial=state.load("knowledge"))
+            connectors = ConnectorService(
+                "ws_test", detect=cfg.detect, guardrails=None, audit_cb=cfg.audit.write,
+                allow_local_hosts=True, secret_key_b64=key,
+                on_change=lambda d: state.save("connectors", d), initial=state.load("connectors"))
+            projects = ProjectStore("ws_test", on_change=lambda d: state.save("projects", d),
+                                    initial=state.load("projects"))
+            cfg.knowledge, cfg.connectors, cfg.projects = knowledge, connectors, projects
+
+            code, kb = self.admin("/api/v1/knowledge-bases", "POST", {"name": "PG KB"})
+            self.assertEqual(code, 201, kb)
+            code, _ = self.admin(f"/api/v1/knowledge-bases/{kb['id']}/documents", "POST", {
+                "filename": "pg.md", "text": "Postgres persistence stores snapshots as JSONB."})
+            self.assertEqual(code, 201)
+            code, project = self.admin("/api/v1/projects", "POST", {
+                "name": "PG Project", "instructions": "PG_RULE", "kb_ids": [kb["id"]]}, key=API_KEY)
+            self.assertEqual(code, 201, project)
+
+            cid, tools = self.add_github()
+            issues_create = {t["action_key"]: t for t in tools}["issues.create"]
+            tool_name = issues_create["tool_name"]
+            provider = ToolCallProvider(tool_name, {"owner": "acme", "repo": "app", "title": "PG issue"})
+            agents = AgentService(
+                "ws_test", provider=provider, detect=cfg.detect, guardrails=None,
+                knowledge=knowledge, connectors=connectors, projects=projects,
+                allowed_models=["auto", "opend-echo"], audit_cb=cfg.audit.write,
+                on_change=lambda d: state.save("agents", d), initial=state.load("agents"))
+            connectors.approval_listener = agents.on_approval
+            cfg.agents = agents
+
+            agent = self.create_agent({"instructions": "Create the issue.", "model_ref": "opend-echo",
+                                       "tools_json": [tool_name]})
+            code, out = self.admin(f"/api/v1/agents/{agent['id']}/run", "POST", {},
+                                   headers={"Idempotency-Key": "pg-manual-1"})
+            self.assertEqual(code, 200, out)
+            run_id = out["run_id"]
+            ap_id = out["run"]["approval_id"]
+            self.assertEqual(out["run"]["status"], "waiting_approval", out)
+            self.assertTrue(ap_id)
+            code, trig = self.admin(f"/api/v1/agents/{agent['id']}/triggers", "POST", {
+                "kind": "webhook",
+                "payload_schema": {"type": "object", "required": ["repo"],
+                                   "properties": {"repo": {"type": "string"}}},
+            })
+            self.assertEqual(code, 201, trig)
+            wh_secret, wh_token = trig["secret"], trig["endpoint_token"]
+
+            # Snapshot rows in Postgres must not hold connector or webhook secrets in plaintext.
+            with psycopg.connect(DB_URL) as conn:
+                rows = dict(conn.execute(
+                    "SELECT key, data::text FROM onds_state WHERE namespace = %s", (ns,)).fetchall())
+            self.assertIn("connectors", rows)
+            self.assertIn("agents", rows)
+            self.assertNotIn("ghp_test_secret", rows["connectors"])
+            self.assertNotIn("ghp_test_secret", rows["agents"])
+            self.assertNotIn(wh_secret, rows["agents"])
+            self.assertIn("\"enc\"", rows["connectors"])
+
+            # Simulate a gateway restart: rebuild every store from the Postgres snapshots.
+            state2 = StateStore(database_url=DB_URL, namespace=ns)
+            connectors2 = ConnectorService(
+                "ws_test", detect=cfg.detect, guardrails=None, audit_cb=cfg.audit.write,
+                allow_local_hosts=True, secret_key_b64=key, initial=state2.load("connectors"),
+                on_change=lambda d: state2.save("connectors", d))
+            knowledge2 = KnowledgeStore("ws_test", initial=state2.load("knowledge"))
+            projects2 = ProjectStore("ws_test", initial=state2.load("projects"))
+            agents2 = AgentService(
+                "ws_test", provider=provider, detect=cfg.detect, guardrails=None,
+                knowledge=knowledge2, connectors=connectors2, projects=projects2,
+                allowed_models=["auto", "opend-echo"], audit_cb=cfg.audit.write,
+                initial=state2.load("agents"), on_change=lambda d: state2.save("agents", d))
+            connectors2.approval_listener = agents2.on_approval
+
+            self.assertEqual(connectors2._credential_secret(connectors2.connectors[cid]), "ghp_test_secret")
+            self.assertEqual([k["name"] for k in knowledge2.list_kbs()], ["PG KB"])
+            self.assertEqual([d["filename"] for d in knowledge2.list_documents(kb["id"])], ["pg.md"])
+            self.assertEqual([p["name"] for p in projects2.list_for(key_id(API_KEY), False)], ["PG Project"])
+            self.assertEqual(agents2.runs[run_id]["status"], "waiting_approval")
+            self.assertTrue(agents2.runs[run_id]["root_run_id"])
+
+            # Pending approval survives the restart and resumes the persisted run.
+            code, res = connectors2.decide_approval(
+                "admin_x", ap_id, "approve", True)
+            self.assertEqual(code, 200, res)
+            self.assertEqual(agents2.runs[run_id]["status"], "succeeded", agents2.runs[run_id])
+            self.assertEqual(state2.load("agents")["runs"][run_id]["status"], "succeeded")
+            posts = [c for c in MOCK.calls if c["method"] == "POST" and c["path"] == "/repos/acme/app/issues"]
+            self.assertEqual(len(posts), 1)
+            self.assertEqual(posts[0]["auth"], "Bearer ghp_test_secret")
+
+            # The webhook trigger secret decrypts after restart and accepts a signed delivery.
+            raw = json.dumps({"repo": "acme/app"}).encode("utf-8")
+            ts = int(time.time())
+            sig = hmac.new(wh_secret.encode(), (str(ts) + ".").encode() + raw, hashlib.sha256).hexdigest()
+            code, hook = agents2.handle_webhook(wh_token, raw, {
+                "Content-Type": "application/json", "X-ONDS-Signature": f"t={ts}, v1={sig}",
+                "X-ONDS-Delivery": "pg-delivery-1"}, now_ts=ts)
+            self.assertEqual(code, 200, hook)
+            self.assertFalse(hook.get("duplicate"))
+            hook_run = agents2.runs[hook["run_id"]]
+            self.assertEqual(hook_run["status"], "waiting_approval", hook_run)
+            self.assertEqual(hook_run["idempotency_key"], "pg-delivery-1")
+
+            # A wrong key fails closed: the credential cannot be decrypted.
+            bad = ConnectorService("ws_test", allow_local_hosts=True, secret_key_b64=wrong_key,
+                                   initial=state2.load("connectors"))
+            with self.assertRaises(ConnectorError) as cm:
+                bad._credential_secret(bad.connectors[cid])
+            self.assertEqual(cm.exception.code, "connector_auth_failed")
+            bad_agents = AgentService("ws_test", provider=provider, initial=state2.load("agents"),
+                                      secret_key_b64=wrong_key)
+            bad_trig = next(t for t in bad_agents.triggers.values() if t["kind"] == "webhook")
+            self.assertIsNone(bad_agents.secrets.get(bad_trig["secret_ref"]))
+        finally:
+            self._cleanup(ns)
 
 
 class AgentTests(Phase3FinishBase):

@@ -1627,7 +1627,8 @@ class ConnectorService:
             "decided_at", "trigger", "turn_id")}
 
     def _new_approval(self, actor: str, con: dict[str, Any], act: dict[str, Any], args: dict[str, Any],
-                      trigger: str, turn_id: str | None, request_id: str | None) -> dict[str, Any]:
+                      trigger: str, turn_id: str | None, request_id: str | None,
+                      run_id: str | None = None) -> dict[str, Any]:
         ap_id = "app_" + secrets.token_hex(6)
         digest = _sha256(_canonical(args))
         preview = self._preview_args(args, con, "approval_" + ap_id)
@@ -1653,6 +1654,7 @@ class ConnectorService:
             "decided_by": None,
             "decided_at": None,
             "executed_at": None,
+            "run_id": run_id,
         }
         self.approvals[ap_id] = ap
         self._emit("approvals", "requested", actor, "approval", ap_id, extra={
@@ -1758,9 +1760,8 @@ class ConnectorService:
                            "action_key": ap["action_key"], "args_sha256": ap["args_sha256"],
                        }, request_id=request_id)
             fresh = self._new_approval(ap["actor"], con, act, candidate_args,
-                                       ap["trigger"], ap["turn_id"], request_id)
-            if ap.get("run_id"):
-                fresh["run_id"] = ap["run_id"]
+                                       ap["trigger"], ap["turn_id"], request_id,
+                                       run_id=ap.get("run_id"))
             self._notify_approval(ap, "args_changed", {"approval": self.public_approval(fresh)})
             self._changed()
             err = ConnectorError("approval_args_changed",
@@ -1922,16 +1923,18 @@ class ConnectorService:
     # -------------------------------------------------------------- calls
     def call_action(self, actor: str, connector_id: str, action_key: str, args: Any,
                     trigger: str = "user", turn_id: str | None = None,
-                    is_admin: bool = False, request_id: str | None = None) -> tuple[int, dict[str, Any]]:
+                    is_admin: bool = False, request_id: str | None = None,
+                    run_id: str | None = None) -> tuple[int, dict[str, Any]]:
         con = self._connector(connector_id)
         act = con["actions"].get(action_key)
         if act is None or act.get("disabled"):
             raise ConnectorError("tool_not_available", "This tool is not available.", 404)
-        return self._call(actor, con, act, args, trigger, turn_id, request_id)
+        return self._call(actor, con, act, args, trigger, turn_id, request_id, run_id=run_id)
 
     def call_tool(self, actor: str, tool_name: str, args: Any, trigger: str = "user",
                   turn_id: str | None = None, is_admin: bool = False,
-                  request_id: str | None = None) -> tuple[int, dict[str, Any]]:
+                  request_id: str | None = None,
+                  run_id: str | None = None) -> tuple[int, dict[str, Any]]:
         if isinstance(trigger, str) and trigger not in ATTENDED_TRIGGERS | UNATTENDED_TRIGGERS:
             raise ConnectorError("invalid_request", "Unknown trigger.", 400)
         hit = self._tool_index.get(tool_name)
@@ -1943,10 +1946,11 @@ class ConnectorService:
             raise ConnectorError("tool_not_available", "This tool is not available.", 404)
         con = self._connector(hit[0])
         act = con["actions"][hit[1]]
-        return self._call(actor, con, act, args, trigger, turn_id, request_id)
+        return self._call(actor, con, act, args, trigger, turn_id, request_id, run_id=run_id)
 
     def _call(self, actor: str, con: dict[str, Any], act: dict[str, Any], args: Any,
-              trigger: str, turn_id: str | None, request_id: str | None) -> tuple[int, dict[str, Any]]:
+              trigger: str, turn_id: str | None, request_id: str | None,
+              run_id: str | None = None) -> tuple[int, dict[str, Any]]:
         if act.get("review_state") != "confirmed":
             raise ConnectorError("tool_not_available", "This tool is not available.", 404)
         if not (con.get("credential") or con.get("transport") == "stdio") or con["status"] not in ("connected", "pending_review"):
@@ -1970,7 +1974,8 @@ class ConnectorService:
                             and old["args_sha256"] == digest):
                         raise ConnectorError("denied_by_user", "User denied this action.", 403)
             try:
-                ap = self._new_approval(actor, con, act, args, trigger, turn_id, request_id)
+                ap = self._new_approval(actor, con, act, args, trigger, turn_id, request_id,
+                                        run_id=run_id)
             except ConnectorError:
                 raise
             return 202, {"status": "pending_approval", "approval": self.public_approval(ap),

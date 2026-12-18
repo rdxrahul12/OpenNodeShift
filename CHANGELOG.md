@@ -61,8 +61,13 @@
   `/api/v1/runs/{id}`, `/api/v1/events/{type}`, `/api/hooks/{endpoint_token}`,
   `/api/v1/connectors/native`, `/api/v1/connectors/{id}/oauth/start` and the
   public `/api/v1/connectors/oauth/callback`.
-- 12 new tests (`tests/test_phase3_finish.py`); the full suite has 116 tests
-  (112 pass locally, 4 Postgres tests skip without a DB).
+- 14 new tests (`tests/test_phase3_finish.py`); the full suite has 118 tests
+  (112 pass locally, 6 Postgres tests skip without a DB). All 118 passed against
+  a live Postgres 16 database on 2026-12-18.
+- Phase 3 Postgres fixes found by the live run: approvals now store `run_id` at
+  creation time (not after the connector snapshot is saved), and webhook
+  trigger secrets now save the connector secret snapshot on create, rotate and
+  delete so they decrypt after a restart.
 
 ### Known limits (still Planned)
 

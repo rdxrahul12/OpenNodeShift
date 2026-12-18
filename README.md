@@ -23,8 +23,9 @@ English · [العربية](README.ar.md) · [Docs](docs/PLAN.md) · [Goal](GOAL
 > approvals; native connectors (GitHub, Slack, Jira, Notion, Nextcloud); OAuth
 > (authorization code + PKCE); projects; optional JSON snapshot persistence
 > (SQLite or Postgres); and an agent runner with manual, chat, schedule, webhook
-> and event triggers, approvals and output checks. The suite has 116 tests
-> (4 Postgres tests skip without a database; 112 run locally and pass). Everything
+> and event triggers, approvals and output checks. The suite has 118 tests
+> (6 Postgres tests skip without a database; 112 run locally and pass; all 118
+> passed against a live Postgres 16 database on 2026-12-18). Everything
 > else marked **Planned** below is not built yet — we never show a demo or a command
 > that does not work today. The Docker Compose stack and live Postgres tests
 > (including encrypted map rows) were verified on 2026-12-17, and the Python start
@@ -73,7 +74,7 @@ Status is honest. **Planned** means designed in [`GOAL.md`](GOAL.md), not built 
 | Knowledge base (RAG) with citations | **Phase 3 MVP**: ingest TXT/MD/CSV/HTML/DOCX/PPTX/XLSX (PDF best-effort), chunking, hash embeddings plus optional OpenAI-compatible embedding endpoint (`ONDS_EMBEDDING_URL`), hybrid retrieval, citations `[n]`, permission trim before scoring, guardrail screen, masked chunks in the prompt, marker check. Projects add instructions, default model and a KB scope |
 | Connectors (MCP servers, OpenAPI import, native tools) + approval before writes | **Phase 3 MVP**: MCP over Streamable HTTP and allowlisted stdio (`ONDS_MCP_STDIO_ALLOWLIST`), OpenAPI 3.x JSON and YAML import (preview + confirm), native GitHub / Slack / Jira / Notion / Nextcloud manifests, OAuth authorization code + PKCE with token refresh, allow/ask/block levels, approvals API, encrypted secret store, egress allowlist, audit events |
 | Optional Phase 3 persistence | JSON snapshots in `onds_state` via SQLite (`ONDS_STATE_PATH`) or Postgres (`ONDS_DATABASE_URL`); memory only when neither is set. Set `ONDS_SECRET_KEY` so connector secrets stay decryptable after restart |
-| Tests from SPEC examples | **MVP core + Phase 3 MVP**: 116 tests (`python -m unittest discover -s tests`); 112 pass locally and 4 Postgres tests skip without a database; the 4 Postgres tests passed against live Postgres at v0.1.0 |
+| Tests from SPEC examples | **MVP core + Phase 3 MVP**: 118 tests (`python -m unittest discover -s tests`); 112 pass locally and 6 Postgres tests skip without a database; all 118 passed against live Postgres 16 on 2026-12-18 (including Phase 3 state snapshots and agent restart) |
 | Agents on schedule / webhook / event, with human approvals | **Phase 3 MVP**: agent versions, manual/chat/schedule/webhook/event triggers, cron with time zone and 15-minute misfire policy, HMAC webhook with replay window and idempotency, event allowlists and loop block, run history, connector tool calls through approvals, output check, auto-pause after 3 failures. In-process runner; no worker queue, sub-agent calls or chat slash command yet |
 | Meeting assistant — record, transcribe, summarise, action items | Planned (phase 3) |
 | Deployment — Docker one-server, Kubernetes/Helm, air-gapped, hybrid | Planned (MVP → phase 3) |
